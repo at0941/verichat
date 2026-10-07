@@ -40,5 +40,5 @@ Run the tests with `python manage.py test`. Expired login tokens can be purged w
 ```bash
 cd frontend
 npm install
-npm run dev                     # http://localhost:8443
+npm run dev                     # http://localhost:5173
 ```
