@@ -1,0 +1,573 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { usePosts } from "../context/PostsContext";
+import { useAuth } from "../context/AuthContext";
+import PostCard from "../components/PostCard";
+import FactCheckBadge from "../components/FactCheckBadge";
+import VoteButtons from "../components/VoteButtons";
+import ReportModal from "../components/ReportModal";
+import { removeComment, restoreComment } from "../services/moderation";
+import type { Post, Comment, Page } from "../types";
+
+interface Props {
+  postId: string;
+  onNavigate: (page: Page) => void;
+  onAuthRequired: () => void;
+}
+
+export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: Props) {
+  const { getPost, getComments, addComment, castCommentVote } = usePosts();
+  const { user } = useAuth();
+  const [post, setPost] = useState<Post | null>(null);
+  const [comments, setComments] = useState<Comment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [commentBody, setCommentBody] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [replyTo, setReplyTo] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    Promise.all([getPost(postId), getComments(postId)]).then(([p, c]) => {
+      setPost(p);
+      setComments(c);
+      setLoading(false);
+    });
+  }, [postId, getPost, getComments]);
+
+  async function handleComment(e: FormEvent, parentId: string | null = null) {
+    e.preventDefault();
+    if (!user) { onAuthRequired(); return; }
+    if (!commentBody.trim()) return;
+    setSubmitting(true);
+    const comment = await addComment(postId, commentBody, parentId);
+    setComments((prev) => [...prev, comment]);
+    setCommentBody("");
+    setReplyTo(null);
+    setSubmitting(false);
+  }
+
+  async function handleCommentVote(commentId: string, vote: 1 | -1 | 0) {
+    if (!user) { onAuthRequired(); return; }
+    await castCommentVote(commentId, vote);
+    setComments((prev) =>
+      prev.map((c) => {
+        if (c.id !== commentId) return c;
+        let up = c.upvotes;
+        let down = c.downvotes;
+        if (c.userVote === 1) up--;
+        if (c.userVote === -1) down--;
+        if (vote === 1) up++;
+        if (vote === -1) down++;
+        return { ...c, userVote: vote, upvotes: up, downvotes: down };
+      })
+    );
+  }
+
+  if (loading) {
+    return (
+      <div style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
+        <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px", height: "300px" }} />
+      </div>
+    );
+  }
+
+  if (!post) {
+    return (
+      <div style={{ maxWidth: "720px", margin: "0 auto", padding: "48px 16px", textAlign: "center" }}>
+        <p style={{ color: "#6b6b78", fontSize: "14px" }}>Post not found.</p>
+        <button
+          onClick={() => onNavigate({ name: "feed" })}
+          style={{ marginTop: "12px", background: "none", border: "none", cursor: "pointer", color: "#f59e0b", fontSize: "13px" }}
+        >
+          ← Back to feed
+        </button>
+      </div>
+    );
+  }
+
+  const topLevelComments = comments.filter((c) => !c.parentId);
+  const getReplies = (id: string) => comments.filter((c) => c.parentId === id);
+
+  return (
+    <div style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
+      {/* Back button */}
+      <button
+        onClick={() => onNavigate({ name: "feed" })}
+        style={{
+          background: "none",
+          border: "none",
+          cursor: "pointer",
+          color: "#6b6b78",
+          fontSize: "13px",
+          display: "flex",
+          alignItems: "center",
+          gap: "4px",
+          marginBottom: "16px",
+          padding: 0,
+          fontFamily: "Inter, sans-serif",
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <polyline points="15 18 9 12 15 6" />
+        </svg>
+        Back to feed
+      </button>
+
+      {/* Post */}
+      <PostCard post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} compact={false} />
+
+      {/* Fact check — full expanded view */}
+      {post.factCheck && (
+        <div style={{ marginTop: "12px" }}>
+          <FactCheckBadge result={post.factCheck} />
+        </div>
+      )}
+
+      {/* Comment composer */}
+      <div
+        style={{
+          background: "var(--card)",
+          border: "1px solid var(--border)",
+          borderRadius: "8px",
+          padding: "16px",
+          marginTop: "20px",
+        }}
+      >
+        <h3 style={{ fontSize: "13px", fontWeight: 600, color: "var(--secondary-foreground)", margin: "0 0 12px", letterSpacing: "0.02em" }}>
+          {comments.length} COMMENTS
+        </h3>
+
+        {user ? (
+          <form onSubmit={(e) => handleComment(e, null)}>
+            <textarea
+              value={commentBody}
+              onChange={(e) => setCommentBody(e.target.value)}
+              placeholder="Share your thoughts…"
+              rows={3}
+              style={{
+                width: "100%",
+                background: "var(--secondary)",
+                border: "1px solid var(--border)",
+                borderRadius: "6px",
+                padding: "10px 12px",
+                color: "var(--foreground)",
+                fontSize: "13px",
+                fontFamily: "Inter, sans-serif",
+                resize: "vertical",
+                outline: "none",
+                boxSizing: "border-box",
+              }}
+            />
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "8px" }}>
+              <button
+                type="submit"
+                disabled={submitting || !commentBody.trim()}
+                style={{
+                  padding: "7px 16px",
+                  background: submitting || !commentBody.trim() ? "#78350f" : "#f59e0b",
+                  color: "#0d0d0f",
+                  border: "none",
+                  borderRadius: "6px",
+                  cursor: submitting || !commentBody.trim() ? "not-allowed" : "pointer",
+                  fontSize: "13px",
+                  fontWeight: 600,
+                  fontFamily: "Inter, sans-serif",
+                  transition: "background 150ms ease",
+                }}
+              >
+                {submitting ? "Posting…" : "Comment"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div
+            style={{
+              background: "var(--secondary)",
+              border: "1px solid var(--border)",
+              borderRadius: "6px",
+              padding: "14px",
+              textAlign: "center",
+            }}
+          >
+            <p style={{ fontSize: "13px", color: "#6b6b78", margin: "0 0 10px" }}>
+              Join Veritas to comment
+            </p>
+            <div style={{ display: "flex", gap: "8px", justifyContent: "center" }}>
+              <button
+                onClick={() => onNavigate({ name: "auth", mode: "login" })}
+                style={ghostSmBtn}
+              >
+                Log in
+              </button>
+              <button
+                onClick={() => onNavigate({ name: "auth", mode: "register" })}
+                style={primarySmBtn}
+              >
+                Sign up
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Comments list */}
+      <div style={{ marginTop: "16px", display: "flex", flexDirection: "column", gap: "2px" }}>
+        {topLevelComments.map((comment) => (
+          <CommentThread
+            key={comment.id}
+            comment={comment}
+            replies={getReplies(comment.id)}
+            onVote={handleCommentVote}
+            user={user}
+            onAuthRequired={onAuthRequired}
+            replyTo={replyTo}
+            setReplyTo={setReplyTo}
+            onReply={async (body, parentId) => {
+              if (!user) { onAuthRequired(); return; }
+              setSubmitting(true);
+              const c = await addComment(postId, body, parentId);
+              setComments((prev) => [...prev, c]);
+              setReplyTo(null);
+              setSubmitting(false);
+            }}
+            onAdminRemove={async (id) => {
+              await removeComment(id);
+              setComments((prev) => prev.map((c) => c.id === id ? { ...c, removed: true, removedAt: new Date().toISOString() } : c));
+            }}
+            onAdminRestore={async (id) => {
+              await restoreComment(id);
+              setComments((prev) => prev.map((c) => c.id === id ? { ...c, removed: false, removedAt: undefined } : c));
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CommentThread({
+  comment,
+  replies,
+  onVote,
+  user,
+  onAuthRequired,
+  replyTo,
+  setReplyTo,
+  onReply,
+  onAdminRemove,
+  onAdminRestore,
+}: {
+  comment: Comment;
+  replies: Comment[];
+  onVote: (id: string, vote: 1 | -1 | 0) => void;
+  user: { username: string; isAdmin?: boolean } | null;
+  onAuthRequired: () => void;
+  replyTo: string | null;
+  setReplyTo: (id: string | null) => void;
+  onReply: (body: string, parentId: string) => Promise<void>;
+  onAdminRemove: (id: string) => Promise<void>;
+  onAdminRestore: (id: string) => Promise<void>;
+}) {
+  const [replyBody, setReplyBody] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [moderating, setModerating] = useState(false);
+
+  async function handleReply(e: FormEvent) {
+    e.preventDefault();
+    if (!replyBody.trim()) return;
+    setSubmitting(true);
+    await onReply(replyBody, comment.id);
+    setReplyBody("");
+    setSubmitting(false);
+  }
+
+  return (
+    <div style={{ padding: "12px 0", borderBottom: "1px solid var(--border)" }}>
+      <div style={{ display: "flex", gap: "10px" }}>
+        {/* Avatar */}
+        <div
+          style={{
+            width: "24px",
+            height: "24px",
+            borderRadius: "50%",
+            background: "#f59e0b",
+            flexShrink: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            fontSize: "10px",
+            fontWeight: 700,
+            color: "#0d0d0f",
+          }}
+        >
+          {comment.authorUsername[0].toUpperCase()}
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--foreground)" }}>
+              u/{comment.authorUsername}
+            </span>
+            <span style={{ fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+              {getTimeAgo(comment.createdAt)}
+            </span>
+          </div>
+
+          {comment.removed ? (
+            <p style={{ fontSize: "13px", color: "#4a4a52", fontStyle: "italic", margin: 0, display: "flex", alignItems: "center", gap: "6px" }}>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
+              </svg>
+              [ removed by moderator ]
+            </p>
+          ) : (
+            <p style={{ fontSize: "13px", color: "#c0c0cc", lineHeight: 1.6, margin: 0 }}>
+              {unescapeHtml(comment.body)}
+            </p>
+          )}
+
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px" }}>
+            <VoteButtons
+              upvotes={comment.upvotes}
+              downvotes={comment.downvotes}
+              userVote={comment.userVote}
+              onVote={(v) => onVote(comment.id, v)}
+              vertical={false}
+              requiresAuth={!user}
+              onAuthRequired={onAuthRequired}
+            />
+            <button
+              onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                fontSize: "11px",
+                color: "#6b6b78",
+                fontFamily: "JetBrains Mono, monospace",
+                padding: "3px 6px",
+                borderRadius: "4px",
+                transition: "color 150ms ease",
+              }}
+            >
+              reply
+            </button>
+            <button
+              onClick={() => setReporting(true)}
+              style={{
+                background: "none",
+                border: "none",
+                cursor: "pointer",
+                fontSize: "11px",
+                color: "#4a4a52",
+                fontFamily: "JetBrains Mono, monospace",
+                padding: "3px 6px",
+                borderRadius: "4px",
+                transition: "color 150ms ease",
+                display: "flex",
+                alignItems: "center",
+                gap: "4px",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.color = "#ef4444")}
+              onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                <line x1="4" y1="22" x2="4" y2="15" />
+              </svg>
+              report
+            </button>
+
+            {user?.isAdmin && !comment.removed && (
+              <button
+                onClick={async () => {
+                  setModerating(true);
+                  await onAdminRemove(comment.id);
+                  setModerating(false);
+                }}
+                disabled={moderating}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: moderating ? "not-allowed" : "pointer",
+                  fontSize: "11px",
+                  color: "#4a4a52",
+                  fontFamily: "JetBrains Mono, monospace",
+                  padding: "3px 6px",
+                  borderRadius: "4px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  transition: "color 150ms ease",
+                }}
+                onMouseEnter={(e) => { if (!moderating) e.currentTarget.style.color = "#ef4444"; }}
+                onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
+                title="Admin: remove comment"
+              >
+                {moderating ? "…" : (
+                  <>
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
+                    </svg>
+                    remove
+                  </>
+                )}
+              </button>
+            )}
+
+            {user?.isAdmin && comment.removed && (
+              <button
+                onClick={async () => {
+                  setModerating(true);
+                  await onAdminRestore(comment.id);
+                  setModerating(false);
+                }}
+                disabled={moderating}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: moderating ? "not-allowed" : "pointer",
+                  fontSize: "11px",
+                  color: "#10b981",
+                  fontFamily: "JetBrains Mono, monospace",
+                  padding: "3px 6px",
+                  borderRadius: "4px",
+                  transition: "color 150ms ease",
+                }}
+                title="Admin: restore comment"
+              >
+                {moderating ? "…" : "restore"}
+              </button>
+            )}
+          </div>
+
+          {reporting && (
+            <ReportModal
+              targetType="comment"
+              targetId={comment.id}
+              targetSnippet={unescapeHtml(comment.body)}
+              onClose={() => setReporting(false)}
+              onAuthRequired={() => { setReporting(false); onAuthRequired(); }}
+            />
+          )}
+
+          {replyTo === comment.id && (
+            <form onSubmit={handleReply} style={{ marginTop: "8px" }}>
+              <textarea
+                value={replyBody}
+                onChange={(e) => setReplyBody(e.target.value)}
+                placeholder={`Reply to u/${comment.authorUsername}…`}
+                rows={2}
+                style={{
+                  width: "100%",
+                  background: "var(--secondary)",
+                  border: "1px solid var(--border)",
+                  borderRadius: "6px",
+                  padding: "8px 10px",
+                  color: "var(--foreground)",
+                  fontSize: "12px",
+                  fontFamily: "Inter, sans-serif",
+                  resize: "none",
+                  outline: "none",
+                  boxSizing: "border-box",
+                }}
+              />
+              <div style={{ display: "flex", gap: "6px", marginTop: "4px", justifyContent: "flex-end" }}>
+                <button type="button" onClick={() => setReplyTo(null)} style={ghostSmBtn}>Cancel</button>
+                <button type="submit" disabled={submitting} style={primarySmBtn}>
+                  {submitting ? "Posting…" : "Reply"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Nested replies */}
+          {replies.length > 0 && (
+            <div
+              style={{
+                marginTop: "8px",
+                paddingLeft: "12px",
+                borderLeft: "2px solid var(--border)",
+              }}
+            >
+              {replies.map((reply) => (
+                <div key={reply.id} style={{ padding: "8px 0" }}>
+                  <div style={{ display: "flex", gap: "8px" }}>
+                    <div
+                      style={{
+                        width: "20px",
+                        height: "20px",
+                        borderRadius: "50%",
+                        background: "#8b5cf6",
+                        flexShrink: 0,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: "9px",
+                        fontWeight: 700,
+                        color: "#fff",
+                      }}
+                    >
+                      {reply.authorUsername[0].toUpperCase()}
+                    </div>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "3px" }}>
+                        <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--foreground)" }}>
+                          u/{reply.authorUsername}
+                        </span>
+                        <span style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+                          {getTimeAgo(reply.createdAt)}
+                        </span>
+                      </div>
+                      <p style={{ fontSize: "12px", color: "#c0c0cc", lineHeight: 1.6, margin: 0 }}>
+                        {unescapeHtml(reply.body)}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function getTimeAgo(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function unescapeHtml(text: string): string {
+  return text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+const primarySmBtn: React.CSSProperties = {
+  padding: "5px 12px",
+  background: "#f59e0b",
+  color: "#0d0d0f",
+  border: "none",
+  borderRadius: "5px",
+  cursor: "pointer",
+  fontSize: "12px",
+  fontWeight: 600,
+  fontFamily: "Inter, sans-serif",
+  transition: "background 150ms ease",
+};
+
+const ghostSmBtn: React.CSSProperties = {
+  padding: "5px 12px",
+  background: "transparent",
+  color: "var(--foreground)",
+  border: "1px solid var(--border)",
+  borderRadius: "5px",
+  cursor: "pointer",
+  fontSize: "12px",
+  fontWeight: 500,
+  fontFamily: "Inter, sans-serif",
+};

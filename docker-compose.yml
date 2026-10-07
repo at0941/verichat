@@ -1,0 +1,19 @@
+# Local development database. Start with:  docker compose up -d db
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: verichat
+      POSTGRES_USER: verichat
+      POSTGRES_PASSWORD: verichat
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U verichat -d verichat"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

@@ -1,0 +1,10 @@
+{
+  "description": "Engage in discussions on a Reddit-inspired platform that features AI-driven fact-checking, ensuring users receive verified information on their posts.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
