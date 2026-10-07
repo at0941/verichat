@@ -33,11 +33,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
-    "apps.accounts",
-    "apps.communities",
-    "apps.posts",
-    "apps.moderation",
-    "apps.factcheck",
+    "core",
 ]
 
 MIDDLEWARE = [
@@ -79,7 +75,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Auth -------------------------------------------------------------------
 
-AUTH_USER_MODEL = "accounts.User"
+AUTH_USER_MODEL = "core.User"
 
 # Argon2 first; requires the argon2-cffi package (pulled in by django[argon2]).
 PASSWORD_HASHERS = [
@@ -94,7 +90,7 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
 
-# API login tokens (apps.accounts.models.AuthToken). Django's own session
+# API login tokens (core.models.AuthToken). Django's own session
 # cookie is only used by the /admin site.
 AUTH_COOKIE_NAME = "vc_auth"
 AUTH_TOKEN_TTL = 60 * 60 * 24 * 7  # 7 days, in seconds
@@ -104,7 +100,7 @@ AUTH_TOKEN_TTL = 60 * 60 * 24 * 7  # 7 days, in seconds
 REST_FRAMEWORK = {
     # DB-backed token in an HttpOnly cookie, CSRF-checked; nothing secret lives in JS.
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "apps.accounts.authentication.CookieTokenAuthentication",
+        "core.authentication.CookieTokenAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
