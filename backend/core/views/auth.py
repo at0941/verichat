@@ -8,14 +8,15 @@ from rest_framework.views import APIView
 
 from ..authentication import enforce_csrf
 from ..models import AuthToken, User
-from ..serializers import LoginSerializer, RegisterSerializer, UserSerializer
+from ..serializers import LoginSerializer, ProfileUpdateSerializer, RegisterSerializer, UserSerializer
+from ..services import users as user_service
 
 INVALID_LOGIN = {"detail": "Invalid email or password."}
 
 
 def _start_session(request, user) -> Response:
     raw, _ = AuthToken.issue(user, request.META.get("HTTP_USER_AGENT", ""))
-    response = Response(UserSerializer(user).data)
+    response = Response(UserSerializer(user, context={"request": request}).data)
     response.set_cookie(
         settings.AUTH_COOKIE_NAME,
         raw,
@@ -103,4 +104,11 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(UserSerializer(request.user).data)
+        return Response(UserSerializer(request.user, context={"request": request}).data)
+
+    def patch(self, request):
+        """Update the signed-in user's own profile (FR-04)."""
+        serializer = ProfileUpdateSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        user = user_service.update_profile(request.user, serializer.validated_data)
+        return Response(UserSerializer(user, context={"request": request}).data)

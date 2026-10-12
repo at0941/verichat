@@ -3,7 +3,11 @@ from django.contrib.auth.admin import UserAdmin
 
 from .models import AuthToken, User
 
-admin.site.register(User, UserAdmin)
+@admin.register(User)
+class VeriChatUserAdmin(UserAdmin):
+    fieldsets = UserAdmin.fieldsets + (
+        ("Profile", {"fields": ["display_name", "bio", "avatar_color_hex", "profile_picture"]}),
+    )
 
 
 @admin.register(AuthToken)
