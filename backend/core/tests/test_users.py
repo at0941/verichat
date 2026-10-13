@@ -1,13 +1,21 @@
+import tempfile
+from io import BytesIO
+from pathlib import Path
 from unittest import skip
 
 from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from ..models import User
 
 PASSWORD = "Correct-Horse-42"
+MEDIA = tempfile.mkdtemp()  # throwaway folder so test uploads never touch backend/media/
 
 
+@override_settings(MEDIA_ROOT=MEDIA)
 class UserProfileTests(APITestCase):
     def setUp(self):
         cache.clear()  # reset throttle counters
@@ -15,6 +23,11 @@ class UserProfileTests(APITestCase):
 
     def login(self):
         return self.client.post("/api/auth/login/", {"email": "alice@example.com", "password": PASSWORD})
+
+    def make_image(self, size=(100, 100)):
+        buffer = BytesIO()
+        Image.new("RGB", size, "red").save(buffer, format="PNG")
+        return SimpleUploadedFile("test.png", buffer.getvalue())
 
     def test_public_profile_hides_email(self):
         res = self.client.get(f"/api/users/{self.user.pk}/")
@@ -30,21 +43,79 @@ class UserProfileTests(APITestCase):
     def test_profile_update_requires_login(self):
         self.assertEqual(self.client.patch("/api/auth/me/", {"bio": "hi"}).status_code, 401)
 
-    @skip("TODO: enable once services.users.update_profile is implemented")
     def test_update_own_profile(self):
-        pass
+        self.login()
+        res = self.client.patch("/api/auth/me/", {"displayName": "Alice A", "bio": "test", "avatarColor": "ff0000"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["displayName"], "Alice A")
+        self.assertEqual(res.data["bio"], "test")
+        self.assertEqual(res.data["avatarColor"], "ff0000")
 
-    @skip("TODO: enable once services.users.update_profile is implemented")
+        self.user.refresh_from_db()
+
+        self.assertEqual(self.user.display_name, "Alice A")
+        self.assertEqual(self.user.bio, "test")
+        self.assertEqual(self.user.avatar_color_hex, "ff0000")
+
+    def test_update_ignores_protected_fields(self):
+        self.login()
+        res = self.client.patch("/api/auth/me/", {"email": "hacker@example.com", "username": "hacker", "isAdmin": True})
+        self.user.refresh_from_db()
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(self.user.email, "alice@example.com")
+        self.assertEqual(self.user.username, "alice")
+        self.assertEqual(self.user.is_staff, False)
+
     def test_update_rejects_invalid_avatar_colour(self):
-        pass
+        self.login()
+        res1 = self.client.patch("/api/auth/me/", {"avatarColor": "zzzzzz"})
+        res2 = self.client.patch("/api/auth/me/", {"avatarColor": "#ff0000"})
 
-    @skip("TODO: enable once services.users.set_profile_picture is implemented")
+        self.assertEqual(res1.status_code, 400)
+        self.assertIn("avatarColor", res1.data)
+
+        self.assertEqual(res2.status_code, 400)
+        self.assertIn("avatarColor", res2.data)
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.avatar_color_hex, "")
+
     def test_upload_and_replace_profile_picture(self):
-        pass
+        self.login()
+        res = self.client.put("/api/auth/me/picture/", {"image": self.make_image((2000, 1000))}, format="multipart")
 
-    @skip("TODO: enable once services.users.remove_profile_picture is implemented")
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("/media/avatars/", res.data["avatarImage"])
+
+        self.user.refresh_from_db()
+        first = Path(MEDIA, self.user.profile_picture.name)
+        self.assertTrue(first.exists())
+        self.assertEqual(Image.open(first).size, (512, 256))
+
+        res2 = self.client.put("/api/auth/me/picture/", {"image": self.make_image((1024, 512))}, format="multipart")
+        self.assertEqual(res2.status_code, 200)
+        self.user.refresh_from_db()
+
+        self.assertFalse(first.exists())
+        self.assertTrue(Path(MEDIA, self.user.profile_picture.name).exists())
+
     def test_remove_profile_picture(self):
-        pass
+        self.login()
+        self.client.put("/api/auth/me/picture/", {"image": self.make_image()}, format="multipart")
+        self.user.refresh_from_db()
+        path = Path(MEDIA, self.user.profile_picture.name)
+        self.assertTrue(path.is_file())
+
+        res = self.client.delete("/api/auth/me/picture/")
+        self.assertEqual(res.status_code, 204)
+
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.profile_picture)
+        self.assertFalse(path.exists())
+
+        # Removing again when there is no picture is still a success.
+        self.assertEqual(self.client.delete("/api/auth/me/picture/").status_code, 204)
 
     @skip("TODO: enable once services.users.calculate_karma is implemented")
     def test_karma_reflects_votes(self):

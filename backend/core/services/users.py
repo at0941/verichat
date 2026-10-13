@@ -19,13 +19,10 @@ def calculate_karma(user: User) -> int:
 
 
 def update_profile(user: User, data: dict) -> User:
-    """Apply validated profile changes (display name, bio, avatar colour) to `user` (FR-04).
-    """
-
-    for (field, value) in data.items():
+    """Apply validated profile changes (display name, bio, avatar colour) to `user` (FR-04)."""
+    for field, value in data.items():
         setattr(user, field, value)
     user.save(update_fields=list(data))
-
 
     return user
 
@@ -57,10 +54,7 @@ def set_profile_picture(user: User, image) -> User:
 
 
 def remove_profile_picture(user: User) -> User:
-    """Remove the user's profile picture and its stored file (FR-05).
-
-    """
-
+    """Remove the user's profile picture and its stored file (FR-05)."""
     user.profile_picture.delete(save=False)
     user.save(update_fields=["profile_picture"])
 
