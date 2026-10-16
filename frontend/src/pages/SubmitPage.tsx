@@ -5,16 +5,18 @@ import { fetchCommunities } from "../services/api";
 import type { Page, Community } from "../types";
 
 interface Props {
+  /** Pre-selects this community, e.g. when opened from a community page. */
+  communityId?: string;
   onNavigate: (page: Page) => void;
 }
 
-export default function SubmitPage({ onNavigate }: Props) {
+export default function SubmitPage({ communityId: initialCommunityId, onNavigate }: Props) {
   const { submitPost } = usePosts();
   const { user } = useAuth();
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [url, setUrl] = useState("");
-  const [communityId, setCommunityId] = useState("");
+  const [communityId, setCommunityId] = useState(initialCommunityId ?? "");
   const [communities, setCommunities] = useState<Community[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,9 +24,9 @@ export default function SubmitPage({ onNavigate }: Props) {
   useEffect(() => {
     fetchCommunities().then((c) => {
       setCommunities(c);
-      if (c.length > 0) setCommunityId(c[0].id);
+      if (!initialCommunityId && c.length > 0) setCommunityId(c[0].id);
     });
-  }, []);
+  }, [initialCommunityId]);
 
   // Redirect if not logged in
   if (!user) {

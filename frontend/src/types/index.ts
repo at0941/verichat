@@ -82,7 +82,7 @@ export type SortOrder = "hot" | "new" | "top" | "rising";
 export type Page =
   | { name: "feed" }
   | { name: "post"; postId: string }
-  | { name: "submit" }
+  | { name: "submit"; communityId?: string }
   | { name: "auth"; mode: "login" | "register" }
   | { name: "community"; communityId: string }
   | { name: "profile"; userId: string }

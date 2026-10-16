@@ -1,8 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { usePosts } from "../context/PostsContext";
+import { useAuth } from "../context/AuthContext";
 import { fetchCommunities } from "../services/api";
-import PostCard from "../components/PostCard";
-import type { Page, Community } from "../types";
+import PostList from "../components/PostList";
+import SidebarLayout from "../components/SidebarLayout";
+import SortBar, { useSortPreference } from "../components/SortBar";
+import {
+  CommunitiesCard,
+  CommunityIcon,
+  FactCheckCard,
+  RulesCard,
+  SidebarCard,
+  formatNum,
+} from "../components/SidebarCards";
+import type { Page, Community, Post } from "../types";
 
 interface Props {
   communityId: string;
@@ -12,101 +23,234 @@ interface Props {
 
 export default function CommunityPage({ communityId, onNavigate, onAuthRequired }: Props) {
   const { posts, loadingPosts, loadPosts } = usePosts();
-  const [community, setCommunity] = useState<Community | null>(null);
+  const { user } = useAuth();
+  const [sort, setSort] = useSortPreference();
+  const [communities, setCommunities] = useState<Community[] | null>(null);
 
   useEffect(() => {
-    loadPosts("hot", communityId);
-    fetchCommunities().then((cs) => {
-      setCommunity(cs.find((c) => c.id === communityId) ?? null);
-    });
-  }, [communityId, loadPosts]);
+    loadPosts(sort, communityId);
+  }, [sort, communityId, loadPosts]);
+
+  useEffect(() => {
+    fetchCommunities().then(setCommunities);
+  }, []);
+
+  // The posts list is shared with the feed, so ignore anything from another
+  // community while this page's request is still loading.
+  const communityPosts = useMemo(() => posts.filter((p) => p.communityId === communityId), [posts, communityId]);
+  const community = communities?.find((c) => c.id === communityId) ?? null;
+
+  function handleCreatePost() {
+    if (!user) return onAuthRequired();
+    onNavigate({ name: "submit", communityId });
+  }
+
+  if (communities && !community) {
+    return (
+      <div style={{ maxWidth: "720px", margin: "0 auto", padding: "64px 16px", textAlign: "center" }}>
+        <h1 style={{ fontFamily: "DM Serif Display, serif", fontSize: "22px", margin: "0 0 8px" }}>
+          Community not found
+        </h1>
+        <p style={{ color: "#6b6b78", fontSize: "13px", margin: "0 0 20px" }}>
+          It may have been renamed or removed.
+        </p>
+        <button onClick={() => onNavigate({ name: "feed" })} style={primaryBtn}>
+          Back to all posts
+        </button>
+      </div>
+    );
+  }
 
   return (
-    <div style={{ maxWidth: "1200px", margin: "0 auto", padding: "24px 16px" }}>
-      {community && (
-        <div
-          style={{
-            background: "var(--card)",
-            border: "1px solid var(--border)",
-            borderRadius: "8px",
-            overflow: "hidden",
-            marginBottom: "20px",
-          }}
-        >
-          <div style={{ height: "80px", background: community.bannerColor + "cc" }} />
-          <div style={{ padding: "16px 20px", display: "flex", alignItems: "center", gap: "14px" }}>
-            <div
-              style={{
-                width: "48px",
-                height: "48px",
-                borderRadius: "50%",
-                background: community.bannerColor,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "20px",
-                fontWeight: 700,
-                color: "#fff",
-                border: "3px solid var(--background)",
-                marginTop: "-28px",
-                flexShrink: 0,
-              }}
-            >
-              {community.name[0].toUpperCase()}
-            </div>
-            <div>
-              <h1 style={{ fontFamily: "DM Serif Display, serif", fontSize: "20px", margin: 0 }}>
-                r/{community.name}
-              </h1>
-              <p style={{ fontSize: "12px", color: "#6b6b78", margin: "2px 0 0" }}>
-                {community.description}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <button
-        onClick={() => onNavigate({ name: "feed" })}
-        style={{
-          background: "none",
-          border: "none",
-          cursor: "pointer",
-          color: "#6b6b78",
-          fontSize: "13px",
-          display: "flex",
-          alignItems: "center",
-          gap: "4px",
-          marginBottom: "16px",
-          padding: 0,
-          fontFamily: "Inter, sans-serif",
-        }}
-      >
+    <SidebarLayout
+      sidebar={
+        <>
+          {community && <AboutCard community={community} posts={communityPosts} onCreatePost={handleCreatePost} />}
+          <CommunitiesCard communities={communities ?? []} activeId={communityId} onNavigate={onNavigate} />
+          <FactCheckCard />
+          <RulesCard />
+        </>
+      }
+    >
+      <button onClick={() => onNavigate({ name: "feed" })} style={backBtn}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <polyline points="15 18 9 12 15 6" />
         </svg>
-        Back to all posts
+        All posts
       </button>
 
-      {loadingPosts ? (
-        <div style={{ color: "#6b6b78", fontSize: "13px" }}>Loading…</div>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-          {posts.map((post) => (
-            <PostCard
-              key={post.id}
-              post={post}
-              onNavigate={onNavigate}
-              onAuthRequired={onAuthRequired}
-            />
-          ))}
-          {posts.length === 0 && (
-            <div style={{ textAlign: "center", padding: "48px", color: "#6b6b78" }}>
-              <p style={{ fontSize: "14px" }}>No posts in this community yet.</p>
-            </div>
-          )}
+      {community ? <CommunityHeader community={community} onCreatePost={handleCreatePost} /> : <HeaderSkeleton />}
+
+      <SortBar
+        value={sort}
+        onChange={setSort}
+        summary={loadingPosts ? undefined : `${communityPosts.length} post${communityPosts.length === 1 ? "" : "s"}`}
+      />
+      <PostList
+        posts={communityPosts}
+        loading={loadingPosts}
+        onNavigate={onNavigate}
+        onAuthRequired={onAuthRequired}
+        emptyMessage={`No posts in r/${community?.name ?? "this community"} yet. Start the conversation.`}
+      />
+    </SidebarLayout>
+  );
+}
+
+function CommunityHeader({ community, onCreatePost }: { community: Community; onCreatePost: () => void }) {
+  return (
+    <div
+      style={{
+        background: "var(--card)",
+        border: "1px solid var(--border)",
+        borderRadius: "8px",
+        overflow: "hidden",
+        marginBottom: "12px",
+      }}
+    >
+      <div
+        style={{
+          height: "64px",
+          background: `linear-gradient(120deg, ${community.bannerColor}, ${community.bannerColor}66)`,
+        }}
+      />
+      <div style={{ padding: "0 16px 14px", display: "flex", alignItems: "flex-end", gap: "14px", flexWrap: "wrap" }}>
+        <div style={{ marginTop: "-24px", borderRadius: "50%", border: "3px solid var(--card)" }}>
+          <CommunityIcon community={community} size={52} />
         </div>
-      )}
+        <div style={{ flex: 1, minWidth: "180px" }}>
+          <h1 style={{ fontFamily: "DM Serif Display, serif", fontSize: "22px", fontWeight: 400, margin: "8px 0 0" }}>
+            r/{community.name}
+          </h1>
+          <div style={{ fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+            {formatNum(community.memberCount)} members
+          </div>
+        </div>
+        <button onClick={onCreatePost} style={primaryBtn}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          Post here
+        </button>
+      </div>
+      <p style={{ fontSize: "13px", color: "var(--secondary-foreground)", margin: 0, padding: "0 16px 14px" }}>
+        {community.description}
+      </p>
     </div>
   );
 }
+
+function AboutCard({
+  community,
+  posts,
+  onCreatePost,
+}: {
+  community: Community;
+  posts: Post[];
+  onCreatePost: () => void;
+}) {
+  const verdicts = { VERIFIED: 0, INCORRECT: 0, UNVERIFIABLE: 0 };
+  for (const p of posts) {
+    const v = p.factCheck?.verdict;
+    if (v === "VERIFIED" || v === "INCORRECT" || v === "UNVERIFIABLE") verdicts[v]++;
+  }
+
+  return (
+    <SidebarCard title={`About r/${community.name}`}>
+      <p style={{ fontSize: "12px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: "0 0 12px" }}>
+        {community.description}
+      </p>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "12px" }}>
+        <Stat label="Members" value={formatNum(community.memberCount)} />
+        <Stat
+          label="Created"
+          value={new Date(community.createdAt).toLocaleDateString("en-AU", { month: "short", year: "numeric" })}
+        />
+      </div>
+      <div style={{ fontSize: "11px", color: "#6b6b78", marginBottom: "6px" }}>Fact-checks in this community</div>
+      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>
+        <VerdictCount color="#10b981" label="Verified" count={verdicts.VERIFIED} />
+        <VerdictCount color="#ef4444" label="Disputed" count={verdicts.INCORRECT} />
+        <VerdictCount color="#f59e0b" label="Unverifiable" count={verdicts.UNVERIFIABLE} />
+      </div>
+      <button onClick={onCreatePost} style={{ ...primaryBtn, width: "100%", justifyContent: "center" }}>
+        Create post
+      </button>
+    </SidebarCard>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ background: "var(--secondary)", borderRadius: "6px", padding: "8px 10px" }}>
+      <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--foreground)" }}>{value}</div>
+      <div style={{ fontSize: "10px", color: "#6b6b78", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+        {label}
+      </div>
+    </div>
+  );
+}
+
+function VerdictCount({ color, label, count }: { color: string; label: string; count: number }) {
+  return (
+    <span
+      style={{
+        background: color + "18",
+        color,
+        border: `1px solid ${color}33`,
+        borderRadius: "4px",
+        padding: "2px 8px",
+        fontSize: "11px",
+        fontFamily: "JetBrains Mono, monospace",
+      }}
+    >
+      {count} {label}
+    </span>
+  );
+}
+
+function HeaderSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        height: "150px",
+        background: "var(--card)",
+        border: "1px solid var(--border)",
+        borderRadius: "8px",
+        marginBottom: "12px",
+      }}
+    />
+  );
+}
+
+const backBtn: CSSProperties = {
+  background: "none",
+  border: "none",
+  cursor: "pointer",
+  color: "#6b6b78",
+  fontSize: "12px",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "4px",
+  marginBottom: "10px",
+  padding: 0,
+  fontFamily: "Inter, sans-serif",
+};
+
+const primaryBtn: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  padding: "7px 14px",
+  background: "#f59e0b",
+  color: "#0d0d0f",
+  border: "none",
+  borderRadius: "6px",
+  cursor: "pointer",
+  fontSize: "13px",
+  fontWeight: 600,
+  fontFamily: "Inter, sans-serif",
+  whiteSpace: "nowrap",
+};

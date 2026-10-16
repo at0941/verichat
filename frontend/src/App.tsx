@@ -46,7 +46,7 @@ export default function App() {
                   <AuthPage mode={page.mode} onNavigate={navigate} />
                 )}
                 {page.name === "submit" && (
-                  <SubmitPage onNavigate={navigate} />
+                  <SubmitPage communityId={page.communityId} onNavigate={navigate} />
                 )}
                 {page.name === "community" && (
                   <CommunityPage communityId={page.communityId} onNavigate={navigate} onAuthRequired={requireAuth} />
