@@ -1,5 +1,6 @@
 import type { Page, User } from "../types";
 import Avatar from "./Avatar";
+import SearchBox from "./SearchBox";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 
@@ -12,7 +13,6 @@ interface Props {
 export default function NavBar({ currentPage, onNavigate }: Props) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  void currentPage;
 
   return (
     <header
@@ -77,39 +77,10 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
           </span>
         </button>
 
-        {/* Search bar */}
-        <div style={{ flex: 1, maxWidth: "480px" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: "var(--secondary)",
-              border: "1px solid var(--border)",
-              borderRadius: "6px",
-              padding: "0 12px",
-              height: "36px",
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b6b78" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search VeriChat…"
-              style={{
-                background: "none",
-                border: "none",
-                outline: "none",
-                color: "var(--foreground)",
-                fontSize: "13px",
-                width: "100%",
-                fontFamily: "Inter, sans-serif",
-              }}
-            />
-          </div>
-        </div>
+        <SearchBox
+          initialQuery={currentPage.name === "search" ? currentPage.query : ""}
+          onNavigate={onNavigate}
+        />
 
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "8px" }}>
           <button

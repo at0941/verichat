@@ -86,6 +86,7 @@ export type Page =
   | { name: "auth"; mode: "login" | "register" }
   | { name: "community"; communityId: string }
   | { name: "profile"; userId: string }
+  | { name: "search"; query: string }
   | { name: "admin" };
 
 // API response shapes — mirrors what a real backend would return

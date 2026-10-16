@@ -141,6 +141,50 @@ export async function fetchCommunities(): Promise<Community[]> {
   return [...MOCK_COMMUNITIES];
 }
 
+// --- Search ---
+
+export interface SearchResults {
+  communities: Community[];
+  posts: Post[];
+}
+
+/**
+ * Case-insensitive search over communities and posts. Every word in the query
+ * must match somewhere; title and name matches rank above body matches.
+ */
+export async function searchContent(query: string): Promise<SearchResults> {
+  // Real: GET /api/search?q=...
+  await delay(120);
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return { communities: [], posts: [] };
+
+  const communities = rank(MOCK_COMMUNITIES, terms, (c) => [c.name, c.description]);
+  const posts = rank(
+    MOCK_POSTS.filter((p) => !p.removed),
+    terms,
+    (p) => [p.title, `${p.body} ${p.communityName} ${p.authorUsername}`]
+  );
+  return { communities, posts };
+}
+
+/** Keep items where every term appears in `primary` or `secondary`; primary hits score higher. */
+function rank<T>(items: T[], terms: string[], fields: (item: T) => [string, string]): T[] {
+  return items
+    .map((item) => {
+      const [primary, secondary] = fields(item).map((f) => f.toLowerCase());
+      let score = 0;
+      for (const term of terms) {
+        if (primary.includes(term)) score += 3;
+        else if (secondary.includes(term)) score += 1;
+        else return null;
+      }
+      return { item, score };
+    })
+    .filter((r): r is { item: T; score: number } => r !== null)
+    .sort((a, b) => b.score - a.score)
+    .map((r) => r.item);
+}
+
 // --- Users ---
 
 export async function fetchUser(userId: string): Promise<User | null> {
