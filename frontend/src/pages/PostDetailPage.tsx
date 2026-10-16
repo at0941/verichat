@@ -5,8 +5,11 @@ import PostCard from "../components/PostCard";
 import FactCheckBadge from "../components/FactCheckBadge";
 import VoteButtons from "../components/VoteButtons";
 import ReportModal from "../components/ReportModal";
+import SidebarLayout from "../components/SidebarLayout";
+import { CommunitySummaryCard, FactCheckCard } from "../components/SidebarCards";
+import { fetchCommunities } from "../services/api";
 import { removeComment, restoreComment } from "../services/moderation";
-import type { Post, Comment, Page } from "../types";
+import type { Post, Comment, Community, Page } from "../types";
 
 interface Props {
   postId: string;
@@ -23,6 +26,11 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   const [commentBody, setCommentBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [communities, setCommunities] = useState<Community[]>([]);
+
+  useEffect(() => {
+    fetchCommunities().then(setCommunities);
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -64,9 +72,12 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
 
   if (loading) {
     return (
-      <div style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
-        <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px", height: "300px" }} />
-      </div>
+      <SidebarLayout sidebar={<FactCheckCard />}>
+        <div
+          aria-busy="true"
+          style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px", height: "220px" }}
+        />
+      </SidebarLayout>
     );
   }
 
@@ -86,38 +97,37 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
 
   const topLevelComments = comments.filter((c) => !c.parentId);
   const getReplies = (id: string) => comments.filter((c) => c.parentId === id);
+  const community = communities.find((c) => c.id === post.communityId);
 
   return (
-    <div style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
-      {/* Back button */}
-      <button
-        onClick={() => onNavigate({ name: "feed" })}
-        style={{
-          background: "none",
-          border: "none",
-          cursor: "pointer",
-          color: "#6b6b78",
-          fontSize: "13px",
-          display: "flex",
-          alignItems: "center",
-          gap: "4px",
-          marginBottom: "16px",
-          padding: 0,
-          fontFamily: "Inter, sans-serif",
-        }}
-      >
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-        Back to feed
-      </button>
+    <SidebarLayout
+      sidebar={
+        <>
+          {community && <CommunitySummaryCard community={community} onNavigate={onNavigate} />}
+          <FactCheckCard />
+        </>
+      }
+    >
+      {/* Breadcrumb */}
+      <nav aria-label="Breadcrumb" style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "10px", fontSize: "12px" }}>
+        <button onClick={() => onNavigate({ name: "feed" })} style={crumbBtn}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          Feed
+        </button>
+        <span style={{ color: "#3a3a3e" }}>/</span>
+        <button onClick={() => onNavigate({ name: "community", communityId: post.communityId })} style={crumbBtn}>
+          r/{post.communityName}
+        </button>
+      </nav>
 
       {/* Post */}
       <PostCard post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} compact={false} />
 
       {/* Fact check — full expanded view */}
       {post.factCheck && (
-        <div style={{ marginTop: "12px" }}>
+        <div style={{ marginTop: "10px" }}>
           <FactCheckBadge result={post.factCheck} />
         </div>
       )}
@@ -128,12 +138,12 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
           background: "var(--card)",
           border: "1px solid var(--border)",
           borderRadius: "8px",
-          padding: "16px",
-          marginTop: "20px",
+          padding: "12px 14px",
+          marginTop: "12px",
         }}
       >
-        <h3 style={{ fontSize: "13px", fontWeight: 600, color: "var(--secondary-foreground)", margin: "0 0 12px", letterSpacing: "0.02em" }}>
-          {comments.length} COMMENTS
+        <h3 style={{ fontSize: "12px", fontWeight: 600, color: "var(--secondary-foreground)", margin: "0 0 10px", letterSpacing: "0.04em" }}>
+          {comments.length} {comments.length === 1 ? "COMMENT" : "COMMENTS"}
         </h3>
 
         {user ? (
@@ -142,7 +152,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
               value={commentBody}
               onChange={(e) => setCommentBody(e.target.value)}
               placeholder="Share your thoughts…"
-              rows={3}
+              rows={2}
               style={{
                 width: "100%",
                 background: "var(--secondary)",
@@ -157,7 +167,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
                 boxSizing: "border-box",
               }}
             />
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "6px" }}>
               <button
                 type="submit"
                 disabled={submitting || !commentBody.trim()}
@@ -184,14 +194,18 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
               background: "var(--secondary)",
               border: "1px solid var(--border)",
               borderRadius: "6px",
-              padding: "14px",
-              textAlign: "center",
+              padding: "10px 12px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
             }}
           >
-            <p style={{ fontSize: "13px", color: "#6b6b78", margin: "0 0 10px" }}>
+            <p style={{ fontSize: "13px", color: "#6b6b78", margin: 0 }}>
               Join VeriChat to comment
             </p>
-            <div style={{ display: "flex", gap: "8px", justifyContent: "center" }}>
+            <div style={{ display: "flex", gap: "8px" }}>
               <button
                 onClick={() => onNavigate({ name: "auth", mode: "login" })}
                 style={ghostSmBtn}
@@ -210,7 +224,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
       </div>
 
       {/* Comments list */}
-      <div style={{ marginTop: "16px", display: "flex", flexDirection: "column", gap: "2px" }}>
+      <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "2px" }}>
         {topLevelComments.map((comment) => (
           <CommentThread
             key={comment.id}
@@ -240,7 +254,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
           />
         ))}
       </div>
-    </div>
+    </SidebarLayout>
   );
 }
 
@@ -546,6 +560,19 @@ function getTimeAgo(iso: string): string {
 function unescapeHtml(text: string): string {
   return text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
+
+const crumbBtn: React.CSSProperties = {
+  background: "none",
+  border: "none",
+  cursor: "pointer",
+  color: "#6b6b78",
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "4px",
+  padding: 0,
+  fontSize: "12px",
+  fontFamily: "Inter, sans-serif",
+};
 
 const primarySmBtn: React.CSSProperties = {
   padding: "5px 12px",

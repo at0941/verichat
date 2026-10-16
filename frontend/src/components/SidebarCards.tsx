@@ -97,6 +97,54 @@ export function CommunitiesCard({
   );
 }
 
+/** Compact "which community is this from" card, e.g. beside a post. */
+export function CommunitySummaryCard({
+  community,
+  onNavigate,
+}: {
+  community: Community;
+  onNavigate: (page: Page) => void;
+}) {
+  return (
+    <section style={{ ...cardStyle, padding: 0, overflow: "hidden" }}>
+      <div style={{ height: "36px", background: `linear-gradient(120deg, ${community.bannerColor}, ${community.bannerColor}66)` }} />
+      <div style={{ padding: "0 16px 16px" }}>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: "10px", marginTop: "-16px", marginBottom: "8px" }}>
+          <div style={{ borderRadius: "50%", border: "3px solid var(--card)" }}>
+            <CommunityIcon community={community} size={36} />
+          </div>
+          <div style={{ paddingBottom: "2px" }}>
+            <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--foreground)" }}>r/{community.name}</div>
+            <div style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+              {formatNum(community.memberCount)} members
+            </div>
+          </div>
+        </div>
+        <p style={{ fontSize: "12px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: "0 0 12px" }}>
+          {community.description}
+        </p>
+        <button
+          onClick={() => onNavigate({ name: "community", communityId: community.id })}
+          style={{
+            width: "100%",
+            padding: "7px 12px",
+            background: "transparent",
+            color: "var(--foreground)",
+            border: "1px solid var(--border)",
+            borderRadius: "6px",
+            cursor: "pointer",
+            fontSize: "12px",
+            fontWeight: 600,
+            fontFamily: "Inter, sans-serif",
+          }}
+        >
+          View community
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function RulesCard() {
   return (
     <SidebarCard title="Community Rules">
