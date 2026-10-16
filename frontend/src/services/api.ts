@@ -30,8 +30,9 @@ export async function fetchPosts(
   let posts = [...MOCK_POSTS];
   if (communityId) posts = posts.filter((p) => p.communityId === communityId);
   if (sort === "new") posts.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  if (sort === "top") posts.sort((a, b) => b.upvotes - a.upvotes);
+  if (sort === "top") posts.sort((a, b) => netScore(b) - netScore(a));
   if (sort === "hot") posts.sort((a, b) => hotScore(b) - hotScore(a));
+  if (sort === "rising") posts.sort((a, b) => risingScore(b) - risingScore(a));
   return posts;
 }
 
@@ -152,12 +153,23 @@ export async function fetchUser(userId: string): Promise<User | null> {
 
 // --- Helpers ---
 
+function netScore(post: Post): number {
+  return post.upvotes - post.downvotes;
+}
+
+/** Reddit-style: log of the score plus a recency bonus, so new popular posts outrank old ones. */
 function hotScore(post: Post): number {
-  const score = post.upvotes - post.downvotes;
+  const score = netScore(post);
   const order = Math.log10(Math.max(Math.abs(score), 1));
   const sign = score > 0 ? 1 : score < 0 ? -1 : 0;
   const epoch = new Date(post.createdAt).getTime() / 1000 - 1704067200;
   return sign * order + epoch / 45000;
+}
+
+/** Votes per hour with gravity (Hacker News style): favours young posts gaining votes quickly. */
+function risingScore(post: Post): number {
+  const ageHours = Math.max(0, (Date.now() - new Date(post.createdAt).getTime()) / 3_600_000);
+  return netScore(post) / Math.pow(ageHours + 2, 1.5);
 }
 
 function delay(ms: number): Promise<void> {

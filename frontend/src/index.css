@@ -114,6 +114,32 @@ html, body, #root {
   font-family: "JetBrains Mono", monospace;
 }
 
+/* Two-column layout (components/SidebarLayout.tsx).
+   The sidebar sticks below the 52px navbar and scrolls independently of the
+   main column; minmax(0, 1fr) stops long content widening the main column. */
+.layout-with-sidebar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 24px;
+  align-items: start;
+}
+.layout-sidebar {
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 92px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+@media (max-width: 900px) {
+  .layout-with-sidebar { grid-template-columns: minmax(0, 1fr); }
+  .layout-sidebar { position: static; max-height: none; overflow: visible; }
+}
+
 /* Transitions */
 .transition-base {
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;

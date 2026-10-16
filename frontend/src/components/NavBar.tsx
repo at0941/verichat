@@ -1,4 +1,5 @@
-import type { Page } from "../types";
+import type { Page, User } from "../types";
+import Avatar from "./Avatar";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 
@@ -218,11 +219,10 @@ function UserMenu({
   onLogout,
   onProfile,
 }: {
-  user: { id: string; username: string; displayName?: string; avatarColor: string; avatarEmoji?: string; karma: number };
+  user: User;
   onLogout: () => void;
   onProfile: () => void;
 }) {
-  const showEmoji = !!user.avatarEmoji;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
       <button
@@ -241,23 +241,7 @@ function UserMenu({
         onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
         onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
       >
-        <div
-          style={{
-            width: "30px",
-            height: "30px",
-            borderRadius: "50%",
-            background: user.avatarColor,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: showEmoji ? "15px" : "13px",
-            fontWeight: 700,
-            color: showEmoji ? undefined : "#0d0d0f",
-            flexShrink: 0,
-          }}
-        >
-          {showEmoji ? user.avatarEmoji : (user.displayName?.[0] ?? user.username[0]).toUpperCase()}
-        </div>
+        <Avatar user={user} size={30} />
         <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, textAlign: "left" }}>
           <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--foreground)" }}>
             {user.displayName || `u/${user.username}`}
