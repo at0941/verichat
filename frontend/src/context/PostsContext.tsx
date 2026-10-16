@@ -16,6 +16,7 @@ import {
   voteComment,
 } from "../services/api";
 import { checkFacts } from "../services/factChecker";
+import { useAuth } from "./AuthContext";
 
 interface PostsContextValue {
   posts: Post[];
@@ -49,6 +50,7 @@ const PostsContext = createContext<PostsContextValue>(POSTS_FALLBACK);
 export function PostsProvider({ children }: { children: ReactNode }) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [loadingPosts, setLoadingPosts] = useState(false);
+  const { user } = useAuth();
 
   const loadPosts = useCallback(async (sort: SortOrder = "hot", communityId?: string) => {
     setLoadingPosts(true);
@@ -63,7 +65,7 @@ export function PostsProvider({ children }: { children: ReactNode }) {
 
   const submitPost = useCallback(
     async (data: Pick<Post, "title" | "body" | "url" | "communityId">): Promise<Post> => {
-      const post = await createPost(data);
+      const post = await createPost(data, user);
 
       // Immediately mark as PENDING
       const pendingPost = { ...post, factCheck: { verdict: "PENDING" as const, confidence: 0, explanation: "", checkedAt: "" } };
@@ -86,7 +88,7 @@ export function PostsProvider({ children }: { children: ReactNode }) {
 
       return pendingPost;
     },
-    []
+    [user]
   );
 
   const castVote = useCallback(async (postId: string, vote: 1 | -1 | 0) => {
@@ -109,8 +111,8 @@ export function PostsProvider({ children }: { children: ReactNode }) {
 
   const addComment = useCallback(
     (postId: string, body: string, parentId: string | null = null) =>
-      createComment(postId, body, parentId),
-    []
+      createComment(postId, body, parentId, user),
+    [user]
   );
 
   const castCommentVote = useCallback(

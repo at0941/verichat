@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
 import PostCard from "../components/PostCard";
@@ -33,7 +33,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
     });
   }, [postId, getPost, getComments]);
 
-  async function handleComment(e: FormEvent, parentId: string | null = null) {
+  async function handleComment(e: SubmitEvent<HTMLFormElement>, parentId: string | null = null) {
     e.preventDefault();
     if (!user) { onAuthRequired(); return; }
     if (!commentBody.trim()) return;
@@ -272,7 +272,7 @@ function CommentThread({
   const [reporting, setReporting] = useState(false);
   const [moderating, setModerating] = useState(false);
 
-  async function handleReply(e: FormEvent) {
+  async function handleReply(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!replyBody.trim()) return;
     setSubmitting(true);

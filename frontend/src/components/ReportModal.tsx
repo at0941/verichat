@@ -1,4 +1,4 @@
-import { useState, useEffect, type FormEvent, type CSSProperties } from "react";
+import { useState, useEffect, type SubmitEvent, type CSSProperties } from "react";
 import { submitReport, hasReported, type ReportReason } from "../services/reports";
 import { useAuth } from "../context/AuthContext";
 
@@ -92,7 +92,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
     return () => document.removeEventListener("keydown", onKey);
   }, [targetId, user, onClose]);
 
-  async function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!user) { onClose(); onAuthRequired(); return; }
     if (!reason) return;

@@ -1,9 +1,14 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useAuth } from "../context/AuthContext";
 import { fetchUser, fetchPosts } from "../services/api";
-import { MOCK_USERS } from "../services/mockData";
+import {
+  removeProfilePicture,
+  updateProfile,
+  uploadProfilePicture,
+  type ProfileUpdate,
+} from "../services/users";
 import PostCard from "../components/PostCard";
-import type { User, Post, Page } from "../types";
+import type { ApiError, User, Post, Page } from "../types";
 
 interface Props {
   userId: string;
@@ -17,8 +22,15 @@ const AVATAR_COLORS = [
   "#06b6d4", "#84cc16",
 ];
 
+// Mirror the backend limits (core.models.User, settings.AVATAR_*) so users get
+// instant feedback; the server still validates everything.
+const DISPLAY_NAME_MAX = 30;
+const BIO_MAX = 200;
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+
 export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Props) {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, setUser } = useAuth();
   const [profile, setProfile] = useState<User | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -30,6 +42,13 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const [avatarColor, setAvatarColor] = useState("");
   const [avatarImage, setAvatarImage] = useState("");
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  // avatarImage is only the preview URL; avatarFile is what actually gets uploaded.
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [removeAvatar, setRemoveAvatar] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const objectUrl = useRef<string | null>(null);
 
   const isOwn = currentUser?.id === userId;
 
@@ -48,43 +67,106 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     });
   }, [userId]);
 
-  function handleSave(e: FormEvent) {
+  // Release the preview's object URL when leaving the page.
+  useEffect(() => () => setPreviewUrl(null), []);
+
+  /** Track the preview's object URL, freeing the previous one. */
+  function setPreviewUrl(url: string | null) {
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    objectUrl.current = url;
+  }
+
+  /** Put the edit form back to the saved profile. */
+  function resetForm(u: User) {
+    setDisplayName(u.displayName ?? "");
+    setBio(u.bio ?? "");
+    setAvatarColor(u.avatarColor);
+    setPreviewUrl(null);
+    setAvatarImage(u.avatarImage ?? "");
+    setAvatarFile(null);
+    setRemoveAvatar(false);
+    setError(null);
+    setFieldErrors({});
+  }
+
+  function showError(err: ApiError["error"]) {
+    setError(err.message);
+    setFieldErrors(err.fields ?? {});
+    setSaving(false);
+  }
+
+  async function handleSave(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!profile) return;
+    if (!profile || saving) return;
+    setSaving(true);
+    setError(null);
+    setFieldErrors({});
 
-    // Update in-memory user record (real API: PATCH /api/users/:id)
-    const idx = MOCK_USERS.findIndex((u) => u.id === userId);
-    if (idx !== -1) {
-      MOCK_USERS[idx] = {
-        ...MOCK_USERS[idx],
-        displayName: displayName.trim() || undefined,
-        bio: bio.trim() || undefined,
-        avatarColor,
-        avatarImage: avatarImage || undefined,
-      };
-      setProfile({ ...MOCK_USERS[idx] });
+    // Only send fields that changed. Blank strings are sent as "" so clearing works.
+    const changes: ProfileUpdate = {};
+    if (displayName.trim() !== (profile.displayName ?? "")) changes.displayName = displayName.trim();
+    if (bio.trim() !== (profile.bio ?? "")) changes.bio = bio.trim();
+    if (avatarColor !== profile.avatarColor) changes.avatarColor = avatarColor;
+
+    let latest = profile;
+
+    if (Object.keys(changes).length > 0) {
+      const result = await updateProfile(changes);
+      if (result.error) return showError(result.error);
+
+      latest = result.data;
+      setProfile(latest);
+      setUser(latest);
     }
 
-    // Also update currentUser session display (reflect in NavBar)
-    if (currentUser) {
-      currentUser.displayName = displayName.trim() || undefined;
-      currentUser.bio = bio.trim() || undefined;
-      currentUser.avatarColor = avatarColor;
-      currentUser.avatarImage = avatarImage || undefined;
+    if (avatarFile) {
+      const result = await uploadProfilePicture(avatarFile);
+      if (result.error) return showError(result.error);
+
+      latest = result.data;
+    } else if (removeAvatar && profile.avatarImage) {
+      const result = await removeProfilePicture();
+      if (result.error) return showError(result.error);
+
+      latest = { ...latest, avatarImage: undefined };
     }
 
-    setSaveMsg("Saved!");
+    setProfile(latest);
+    setUser(latest); // NavBar etc. read the signed-in user from AuthContext
+    resetForm(latest);
+    setSaving(false);
     setEditing(false);
+    setSaveMsg("Saved!");
     setTimeout(() => setSaveMsg(null), 2500);
   }
 
   function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
-    e.target.value = "";
+    e.target.value = ""; // allow re-picking the same file
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setAvatarImage(reader.result as string);
-    reader.readAsDataURL(file);
+
+    if (!AVATAR_TYPES.includes(file.type)) {
+      setFieldErrors((prev) => ({ ...prev, image: "Use a JPEG, PNG or WEBP image." }));
+      return;
+    }
+    if (file.size > AVATAR_MAX_BYTES) {
+      setFieldErrors((prev) => ({ ...prev, image: "Image must be 2 MB or smaller." }));
+      return;
+    }
+
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    setAvatarImage(url);
+    setAvatarFile(file);
+    setRemoveAvatar(false);
+    setFieldErrors(({ image: _discarded, ...rest }) => rest);
+  }
+
+  function handleRemoveAvatar() {
+    setPreviewUrl(null);
+    setAvatarImage("");
+    setAvatarFile(null);
+    setRemoveAvatar(true);
   }
 
   if (loading) {
@@ -234,14 +316,15 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 <input
                   type="text"
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value.slice(0, 30))}
+                  onChange={(e) => setDisplayName(e.target.value.slice(0, DISPLAY_NAME_MAX))}
                   placeholder={profile.username}
-                  maxLength={30}
+                  maxLength={DISPLAY_NAME_MAX}
                   style={inputStyle}
                 />
                 <p style={{ fontSize: "11px", color: "#6b6b78", margin: "3px 0 0" }}>
                   Shown instead of your username. Leave blank to use username.
                 </p>
+                {fieldErrors.displayName && <p style={fieldErrorStyle}>{fieldErrors.displayName}</p>}
               </div>
 
               {/* Bio */}
@@ -249,15 +332,16 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 <label style={labelStyle}>Bio</label>
                 <textarea
                   value={bio}
-                  onChange={(e) => setBio(e.target.value.slice(0, 200))}
+                  onChange={(e) => setBio(e.target.value.slice(0, BIO_MAX))}
                   placeholder="A short bio about yourself…"
                   rows={3}
-                  maxLength={200}
+                  maxLength={BIO_MAX}
                   style={{ ...inputStyle, resize: "vertical", lineHeight: 1.6 }}
                 />
                 <p style={{ fontSize: "11px", color: "#6b6b78", margin: "3px 0 0" }}>
-                  {bio.length}/200
+                  {bio.length}/{BIO_MAX}
                 </p>
+                {fieldErrors.bio && <p style={fieldErrorStyle}>{fieldErrors.bio}</p>}
               </div>
 
               {/* Avatar color */}
@@ -282,6 +366,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     />
                   ))}
                 </div>
+                {fieldErrors.avatarColor && <p style={fieldErrorStyle}>{fieldErrors.avatarColor}</p>}
               </div>
 
               {/* Avatar image */}
@@ -329,18 +414,19 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     Upload image
                     <input
                       type="file"
-                      accept="image/*"
+                      accept={AVATAR_TYPES.join(",")}
                       onChange={handleAvatarFileChange}
                       style={{ display: "none" }}
                     />
                   </label>
 
                   {avatarImage && (
-                    <button type="button" onClick={() => setAvatarImage("")} style={ghostBtn}>
+                    <button type="button" onClick={handleRemoveAvatar} style={ghostBtn}>
                       Remove
                     </button>
                   )}
                 </div>
+                {fieldErrors.image && <p style={fieldErrorStyle}>{fieldErrors.image}</p>}
               </div>
 
               {/* Preview */}
@@ -388,22 +474,27 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 <span style={{ marginLeft: "auto", fontSize: "11px", color: "#6b6b78" }}>preview</span>
               </div>
 
+              {error && (
+                <div role="alert" style={errorBannerStyle}>
+                  <span>⚠</span>
+                  {error}
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: "8px" }}>
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => {
                     setEditing(false);
-                    setDisplayName(profile.displayName ?? "");
-                    setBio(profile.bio ?? "");
-                    setAvatarColor(profile.avatarColor);
-                    setAvatarImage(profile.avatarImage ?? "");
+                    resetForm(profile);
                   }}
                   style={ghostBtn}
                 >
                   Cancel
                 </button>
-                <button type="submit" style={primaryBtn}>
-                  Save changes
+                <button type="submit" disabled={saving} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }}>
+                  {saving ? "Saving…" : "Save changes"}
                 </button>
               </div>
             </form>
@@ -500,6 +591,25 @@ const ghostBtn: React.CSSProperties = {
   fontSize: "13px",
   fontWeight: 500,
   fontFamily: "Inter, sans-serif",
+};
+
+const fieldErrorStyle: React.CSSProperties = {
+  fontSize: "11px",
+  color: "#ef4444",
+  margin: "4px 0 0",
+};
+
+// Same look as the AuthPage error banner.
+const errorBannerStyle: React.CSSProperties = {
+  background: "#7f1d1d22",
+  border: "1px solid #ef444433",
+  borderRadius: "6px",
+  padding: "10px 12px",
+  fontSize: "13px",
+  color: "#ef4444",
+  display: "flex",
+  alignItems: "flex-start",
+  gap: "8px",
 };
 
 const linkBtn: React.CSSProperties = {

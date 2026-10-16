@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import type { User } from "../types";
-import { login, register, logout, getCurrentUser } from "../services/auth";
+import { login, register, logout, fetchCurrentUser } from "../services/auth";
+import { ensureCsrfCookie } from "../services/http";
 import type { AuthCredentials } from "../types";
 
 interface AuthContextValue {
@@ -8,7 +9,9 @@ interface AuthContextValue {
   loading: boolean;
   login: (credentials: AuthCredentials) => Promise<string | null>; // returns error msg or null
   register: (credentials: Required<AuthCredentials>) => Promise<string | null>;
-  logout: () => void;
+  logout: () => Promise<void>;
+  /** Replace the signed-in user after a profile change so the NavBar etc. update. */
+  setUser: (user: User) => void;
 }
 
 const FALLBACK: AuthContextValue = {
@@ -16,7 +19,8 @@ const FALLBACK: AuthContextValue = {
   loading: false,
   login: async () => "Auth not available",
   register: async () => "Auth not available",
-  logout: () => {},
+  logout: async () => {},
+  setUser: () => {},
 };
 
 const AuthContext = createContext<AuthContextValue>(FALLBACK);
@@ -25,30 +29,54 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Restore the session on load: get a CSRF cookie, then ask who the auth cookie belongs to.
   useEffect(() => {
-    setUser(getCurrentUser());
-    setLoading(false);
+    let cancelled = false;
+
+    (async () => {
+      try {
+        await ensureCsrfCookie();
+        const result = await fetchCurrentUser();
+
+        if (!cancelled) {
+          setUser(result.data);
+        }
+      } catch {
+        if (!cancelled) {
+          setUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleLogin = useCallback(async (credentials: AuthCredentials): Promise<string | null> => {
     const result = await login(credentials);
-    if ("code" in result) return result.message;
-    setUser(result.user);
+    if (result.error) return result.error.message;
+    setUser(result.data);
     return null;
   }, []);
 
   const handleRegister = useCallback(
     async (credentials: Required<AuthCredentials>): Promise<string | null> => {
       const result = await register(credentials);
-      if ("code" in result) return result.message;
-      setUser(result.user);
+      if (result.error) return result.error.message;
+      setUser(result.data);
       return null;
     },
     []
   );
 
-  const handleLogout = useCallback(() => {
-    logout();
+  const handleLogout = useCallback(async () => {
+    await logout();
+    // Clear locally even if the request failed, so the UI never shows a stale session.
     setUser(null);
   }, []);
 
@@ -60,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login: handleLogin,
         register: handleRegister,
         logout: handleLogout,
+        setUser,
       }}
     >
       {children}

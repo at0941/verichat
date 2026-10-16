@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { useAuth } from "../context/AuthContext";
 import type { Page } from "../types";
 
@@ -19,7 +19,7 @@ export default function AuthPage({ mode: initialMode, onNavigate }: Props) {
 
   const { login, register } = useAuth();
 
-  async function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
 

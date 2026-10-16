@@ -15,9 +15,11 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // Forward API calls to Django so the auth cookie is same-origin.
+    // changeOrigin: false keeps the browser's Host header, so URLs Django builds
+    // (e.g. avatar images) point back at this dev server, not at :8000.
     proxy: {
-      '/api': 'http://127.0.0.1:8000',
-      '/media': 'http://127.0.0.1:8000',
+      '/api': { target: 'http://127.0.0.1:8000', changeOrigin: false },
+      '/media': { target: 'http://127.0.0.1:8000', changeOrigin: false },
     },
   },
 })
