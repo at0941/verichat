@@ -35,13 +35,13 @@ class CookieTokenAuthentication(BaseAuthentication):
         try:
             token = AuthToken.objects.select_related("user").get(token_hash=hash_token(raw))
         except AuthToken.DoesNotExist:
-            raise exceptions.AuthenticationFailed("Invalid or expired session.")
+            return None
 
         if token.is_expired:
             token.delete()
-            raise exceptions.AuthenticationFailed("Invalid or expired session.")
+            return None
         if not token.user.is_active:
-            raise exceptions.AuthenticationFailed("Account disabled.")
+            return None
 
         enforce_csrf(request)
 

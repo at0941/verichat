@@ -100,3 +100,8 @@ class AuthTests(APITestCase):
         for _ in range(5):
             self.login(password="nope")
         self.assertEqual(self.login().status_code, 429)
+
+    def test_stale_cookie_does_not_block_public_endpoints(self):
+        self.client.cookies[settings.AUTH_COOKIE_NAME] = "not-a-real-token"
+        self.assertEqual(self.client.get(f"/api/users/{self.user.pk}/").status_code, 200)
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
