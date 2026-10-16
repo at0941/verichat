@@ -1,4 +1,6 @@
-import type { Page } from "../types";
+import type { Page, User } from "../types";
+import Avatar from "./Avatar";
+import SearchBox from "./SearchBox";
 import { useAuth } from "../context/AuthContext";
 import { useTheme } from "../context/ThemeContext";
 
@@ -11,7 +13,6 @@ interface Props {
 export default function NavBar({ currentPage, onNavigate }: Props) {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  void currentPage;
 
   return (
     <header
@@ -72,43 +73,14 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
               letterSpacing: "-0.02em",
             }}
           >
-            Veritas
+            VeriChat
           </span>
         </button>
 
-        {/* Search bar */}
-        <div style={{ flex: 1, maxWidth: "480px" }}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: "var(--secondary)",
-              border: "1px solid var(--border)",
-              borderRadius: "6px",
-              padding: "0 12px",
-              height: "36px",
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#6b6b78" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search Veritas…"
-              style={{
-                background: "none",
-                border: "none",
-                outline: "none",
-                color: "var(--foreground)",
-                fontSize: "13px",
-                width: "100%",
-                fontFamily: "Inter, sans-serif",
-              }}
-            />
-          </div>
-        </div>
+        <SearchBox
+          initialQuery={currentPage.name === "search" ? currentPage.query : ""}
+          onNavigate={onNavigate}
+        />
 
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "8px" }}>
           <button
@@ -218,11 +190,10 @@ function UserMenu({
   onLogout,
   onProfile,
 }: {
-  user: { id: string; username: string; displayName?: string; avatarColor: string; avatarEmoji?: string; karma: number };
+  user: User;
   onLogout: () => void;
   onProfile: () => void;
 }) {
-  const showEmoji = !!user.avatarEmoji;
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
       <button
@@ -241,23 +212,7 @@ function UserMenu({
         onMouseEnter={(e) => (e.currentTarget.style.background = "var(--secondary)")}
         onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
       >
-        <div
-          style={{
-            width: "30px",
-            height: "30px",
-            borderRadius: "50%",
-            background: user.avatarColor,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: showEmoji ? "15px" : "13px",
-            fontWeight: 700,
-            color: showEmoji ? undefined : "#0d0d0f",
-            flexShrink: 0,
-          }}
-        >
-          {showEmoji ? user.avatarEmoji : (user.displayName?.[0] ?? user.username[0]).toUpperCase()}
-        </div>
+        <Avatar user={user} size={30} />
         <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, textAlign: "left" }}>
           <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--foreground)" }}>
             {user.displayName || `u/${user.username}`}

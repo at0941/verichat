@@ -11,6 +11,7 @@ import SubmitPage from "./pages/SubmitPage";
 import CommunityPage from "./pages/CommunityPage";
 import ProfilePage from "./pages/ProfilePage";
 import AdminPanel from "./pages/AdminPanel";
+import SearchPage from "./pages/SearchPage";
 import type { Page } from "./types";
 
 export default function App() {
@@ -46,13 +47,16 @@ export default function App() {
                   <AuthPage mode={page.mode} onNavigate={navigate} />
                 )}
                 {page.name === "submit" && (
-                  <SubmitPage onNavigate={navigate} />
+                  <SubmitPage communityId={page.communityId} onNavigate={navigate} />
                 )}
                 {page.name === "community" && (
                   <CommunityPage communityId={page.communityId} onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "profile" && (
                   <ProfilePage userId={page.userId} onNavigate={navigate} onAuthRequired={requireAuth} />
+                )}
+                {page.name === "search" && (
+                  <SearchPage query={page.query} onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "admin" && (
                   <AdminPanel onNavigate={navigate} />

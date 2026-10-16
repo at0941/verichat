@@ -82,10 +82,11 @@ export type SortOrder = "hot" | "new" | "top" | "rising";
 export type Page =
   | { name: "feed" }
   | { name: "post"; postId: string }
-  | { name: "submit" }
+  | { name: "submit"; communityId?: string }
   | { name: "auth"; mode: "login" | "register" }
   | { name: "community"; communityId: string }
   | { name: "profile"; userId: string }
+  | { name: "search"; query: string }
   | { name: "admin" };
 
 // API response shapes — mirrors what a real backend would return

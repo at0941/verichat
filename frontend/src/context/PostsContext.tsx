@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useRef,
   useState,
   useCallback,
   type ReactNode,
@@ -52,9 +53,15 @@ export function PostsProvider({ children }: { children: ReactNode }) {
   const [loadingPosts, setLoadingPosts] = useState(false);
   const { user } = useAuth();
 
+  // Only the latest loadPosts call may update state, so switching sort or
+  // community quickly never shows an older, slower response.
+  const latestLoad = useRef(0);
+
   const loadPosts = useCallback(async (sort: SortOrder = "hot", communityId?: string) => {
+    const requestId = ++latestLoad.current;
     setLoadingPosts(true);
     const data = await fetchPosts(sort, communityId);
+    if (requestId !== latestLoad.current) return;
     setPosts(data);
     setLoadingPosts(false);
   }, []);
