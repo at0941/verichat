@@ -8,7 +8,7 @@ const SORT_OPTIONS: { value: SortOrder; label: string; icon: string; hint: strin
   { value: "rising", label: "Rising", icon: "↑", hint: "Gaining votes fastest for their age" },
 ];
 
-const STORAGE_KEY = "veritas-sort";
+const STORAGE_KEY = "verichat-sort";
 
 /** Sort order remembered per browser, so it survives navigation and reloads. */
 export function useSortPreference(): [SortOrder, (sort: SortOrder) => void] {

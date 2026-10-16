@@ -35,7 +35,7 @@ export function FactCheckCard() {
         </span>
       </div>
       <p style={{ fontSize: "12px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: 0 }}>
-        Every post on Veritas is automatically analyzed by an AI fact-checker. Claims are marked as{" "}
+        Every post on VeriChat is automatically analyzed by an AI fact-checker. Claims are marked as{" "}
         <VerdictPill color="#10b981">Verified</VerdictPill>, <VerdictPill color="#ef4444">Disputed</VerdictPill>, or{" "}
         <VerdictPill color="#f59e0b">Unverifiable</VerdictPill> — with an explanation.
       </p>

@@ -189,7 +189,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
             }}
           >
             <p style={{ fontSize: "13px", color: "#6b6b78", margin: "0 0 10px" }}>
-              Join Veritas to comment
+              Join VeriChat to comment
             </p>
             <div style={{ display: "flex", gap: "8px", justifyContent: "center" }}>
               <button

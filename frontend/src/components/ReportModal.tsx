@@ -378,7 +378,7 @@ function Submitted({ targetType, onClose }: { targetType: string; onClose: () =>
         Report submitted
       </h3>
       <p style={{ fontSize: "13px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: "0 0 20px" }}>
-        Thanks for helping keep Veritas accurate and safe. Our moderators will review this {targetType} shortly.
+        Thanks for helping keep VeriChat accurate and safe. Our moderators will review this {targetType} shortly.
       </p>
       <button onClick={onClose} style={{ ...submitBtn, width: "100%" }}>
         Done

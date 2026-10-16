@@ -7,7 +7,7 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
-const STORAGE_KEY = "veritas-theme";
+const STORAGE_KEY = "verichat-theme";
 
 const ThemeContext = createContext<ThemeContextValue>({
   theme: "dark",

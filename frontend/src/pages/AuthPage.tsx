@@ -87,7 +87,7 @@ export default function AuthPage({ mode: initialMode, onNavigate }: Props) {
               letterSpacing: "-0.02em",
             }}
           >
-            Veritas
+            VeriChat
           </h1>
           <p style={{ fontSize: "13px", color: "#6b6b78", margin: "4px 0 0" }}>
             Community discussion with AI fact-checking

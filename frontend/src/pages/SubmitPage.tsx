@@ -52,7 +52,7 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
             Sign in to post
           </h2>
           <p style={{ fontSize: "13px", color: "#6b6b78", margin: "0 0 20px" }}>
-            You need an account to share posts on Veritas.
+            You need an account to share posts on VeriChat.
           </p>
           <div style={{ display: "flex", gap: "10px", justifyContent: "center" }}>
             <button

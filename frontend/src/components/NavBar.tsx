@@ -73,7 +73,7 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
               letterSpacing: "-0.02em",
             }}
           >
-            Veritas
+            VeriChat
           </span>
         </button>
 
@@ -97,7 +97,7 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
             </svg>
             <input
               type="text"
-              placeholder="Search Veritas…"
+              placeholder="Search VeriChat…"
               style={{
                 background: "none",
                 border: "none",
