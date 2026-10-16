@@ -113,16 +113,21 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     if (Object.keys(changes).length > 0) {
       const result = await updateProfile(changes);
       if (result.error) return showError(result.error);
+
       latest = result.data;
+      setProfile(latest);
+      setUser(latest);
     }
 
     if (avatarFile) {
       const result = await uploadProfilePicture(avatarFile);
       if (result.error) return showError(result.error);
+
       latest = result.data;
     } else if (removeAvatar && profile.avatarImage) {
       const result = await removeProfilePicture();
       if (result.error) return showError(result.error);
+
       latest = { ...latest, avatarImage: undefined };
     }
 

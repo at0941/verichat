@@ -32,13 +32,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restore the session on load: get a CSRF cookie, then ask who the auth cookie belongs to.
   useEffect(() => {
     let cancelled = false;
+
     (async () => {
-      await ensureCsrfCookie();
-      const result = await fetchCurrentUser();
-      if (cancelled) return;
-      setUser(result.data); // null on 401 (not signed in)
-      setLoading(false);
+      try {
+        await ensureCsrfCookie();
+        const result = await fetchCurrentUser();
+
+        if (!cancelled) {
+          setUser(result.data);
+        }
+      } catch {
+        if (!cancelled) {
+          setUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
     })();
+
     return () => {
       cancelled = true;
     };
