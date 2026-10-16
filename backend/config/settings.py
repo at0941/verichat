@@ -151,6 +151,11 @@ MEDIA_ROOT = BASE_DIR / "media"
 DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
 
+# Profile pictures (passed to core.services.images.process_image)
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_MAX_DIMENSION = 512  # px; longest side after resizing
+AVATAR_ALLOWED_FORMATS = {"JPEG", "PNG", "WEBP"}  # Pillow format names
+
 # --- I18n / static ----------------------------------------------------------
 
 LANGUAGE_CODE = "en-au"

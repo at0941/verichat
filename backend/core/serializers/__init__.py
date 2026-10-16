@@ -1,4 +1,11 @@
 from .auth import LoginSerializer, RegisterSerializer
-from .user import UserSerializer
+from .user import ProfilePictureSerializer, ProfileUpdateSerializer, PublicUserSerializer, UserSerializer
 
-__all__ = ["LoginSerializer", "RegisterSerializer", "UserSerializer"]
+__all__ = [
+    "LoginSerializer",
+    "ProfilePictureSerializer",
+    "ProfileUpdateSerializer",
+    "PublicUserSerializer",
+    "RegisterSerializer",
+    "UserSerializer",
+]
