@@ -1,7 +1,9 @@
 /**
  * API service layer — all data operations go through here.
- * Swap mock implementations for real fetch() calls when a backend is ready.
- * Shape every function to match the expected API contract.
+ *
+ * Posts, comments and communities are still MOCKED until their backend
+ * endpoints exist. Real calls go through ./http (apiFetch); users and auth
+ * already do (see ./users and ./auth).
  */
 
 import type {
@@ -10,39 +12,12 @@ import type {
   Community,
   User,
   SortOrder,
-  ApiResult,
 } from "../types";
 import { MOCK_POSTS, MOCK_COMMUNITIES, MOCK_USERS, MOCK_COMMENTS } from "./mockData";
+import { fetchUser as fetchApiUser } from "./users";
 
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
-
-// When BASE_URL is set, use real fetch. Otherwise fall through to mocks.
-async function request<T>(
-  path: string,
-  options?: RequestInit
-): Promise<ApiResult<T>> {
-  if (!BASE_URL) {
-    // Mock path — handled by callers
-    return { data: null as T, error: null };
-  }
-  try {
-    const res = await fetch(`${BASE_URL}${path}`, {
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${localStorage.getItem("auth_token") ?? ""}`,
-      },
-      ...options,
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ message: res.statusText }));
-      return { data: null, error: { code: String(res.status), message: err.message } };
-    }
-    const data = await res.json();
-    return { data, error: null };
-  } catch (e) {
-    return { data: null, error: { code: "NETWORK_ERROR", message: String(e) } };
-  }
-}
+/** Who is creating content. TODO: drop once the backend sets the author from the session. */
+export type Author = Pick<User, "id" | "username">;
 
 // --- Posts ---
 
@@ -67,11 +42,11 @@ export async function fetchPost(postId: string): Promise<Post | null> {
 }
 
 export async function createPost(
-  data: Pick<Post, "title" | "body" | "url" | "communityId">
+  data: Pick<Post, "title" | "body" | "url" | "communityId">,
+  user: Author | null
 ): Promise<Post> {
   // Real: POST /api/posts
   await delay(400);
-  const user = currentUser();
   const community = MOCK_COMMUNITIES.find((c) => c.id === data.communityId);
   const post: Post = {
     id: generateId(),
@@ -119,11 +94,11 @@ export async function fetchComments(postId: string): Promise<Comment[]> {
 export async function createComment(
   postId: string,
   body: string,
-  parentId: string | null = null
+  parentId: string | null = null,
+  user: Author | null = null
 ): Promise<Comment> {
   // Real: POST /api/posts/:id/comments
   await delay(300);
-  const user = currentUser();
   const comment: Comment = {
     id: generateId(),
     postId,
@@ -168,8 +143,10 @@ export async function fetchCommunities(): Promise<Community[]> {
 // --- Users ---
 
 export async function fetchUser(userId: string): Promise<User | null> {
-  // Real: GET /api/users/:id
-  await delay(150);
+  const result = await fetchApiUser(userId);
+  if (result.data) return result.data;
+  // TODO: remove once posts come from the API. Mock posts are authored by
+  // mock users ("u1", ...) who don't exist in the database.
   return MOCK_USERS.find((u) => u.id === userId) ?? null;
 }
 
@@ -197,10 +174,3 @@ function sanitize(text: string): string {
     .replace(/>/g, "&gt;")
     .replace(/&(?!amp;|lt;|gt;)/g, "&amp;");
 }
-
-function currentUser(): User | null {
-  const id = localStorage.getItem("user_id");
-  return id ? MOCK_USERS.find((u) => u.id === id) ?? null : null;
-}
-
-void request; // suppress unused warning until real API is wired

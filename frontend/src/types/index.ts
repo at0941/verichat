@@ -95,6 +95,21 @@ export interface ApiResponse<T> {
 }
 export interface ApiError {
   data: null;
-  error: { code: string; message: string };
+  // `fields` holds per-field validation messages from DRF, keyed by request field name.
+  error: { code: string; message: string; fields?: Record<string, string> };
+}
+
+/** A user exactly as the Django API returns it (core.serializers.UserSerializer). */
+export interface ApiUser {
+  id: number;
+  username: string;
+  email?: string; // only present for the signed-in user
+  displayName: string;
+  bio: string;
+  avatarColor: string; // 6 hex digits without "#", or "" if unset
+  avatarImage: string | null;
+  karma: number;
+  isAdmin: boolean;
+  createdAt: string;
 }
 export type ApiResult<T> = ApiResponse<T> | ApiError;
