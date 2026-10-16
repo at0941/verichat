@@ -234,9 +234,9 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 <input
                   type="text"
                   value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value.slice(0, 40))}
+                  onChange={(e) => setDisplayName(e.target.value.slice(0, 30))}
                   placeholder={profile.username}
-                  maxLength={40}
+                  maxLength={30}
                   style={inputStyle}
                 />
                 <p style={{ fontSize: "11px", color: "#6b6b78", margin: "3px 0 0" }}>
@@ -249,14 +249,14 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 <label style={labelStyle}>Bio</label>
                 <textarea
                   value={bio}
-                  onChange={(e) => setBio(e.target.value.slice(0, 280))}
+                  onChange={(e) => setBio(e.target.value.slice(0, 200))}
                   placeholder="A short bio about yourself…"
                   rows={3}
-                  maxLength={280}
+                  maxLength={200}
                   style={{ ...inputStyle, resize: "vertical", lineHeight: 1.6 }}
                 />
                 <p style={{ fontSize: "11px", color: "#6b6b78", margin: "3px 0 0" }}>
-                  {bio.length}/280
+                  {bio.length}/200
                 </p>
               </div>
 
