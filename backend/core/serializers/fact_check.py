@@ -45,4 +45,5 @@ class FactCheckRequestSerializer(serializers.Serializer):
     """Text to fact-check. Goes away once checks are triggered by creating a Post."""
 
     title = serializers.CharField(max_length=300)
-    body = serializers.CharField(required=False, allow_blank=True, max_length=40000)
+    # A default (not just required=False) so an omitted body still reaches enqueue() as ""
+    body = serializers.CharField(default="", allow_blank=True, max_length=40000)

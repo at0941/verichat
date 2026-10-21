@@ -49,6 +49,12 @@ class FactCheckEndpointTests(APITestCase):
         job = FactCheck.objects.get(pk=response.data["id"])
         self.assertEqual((job.title, job.body, job.requested_by), ("The moon is cheese", "Fact.", self.user))
 
+    def test_enqueue_with_title_only(self):
+        self.client.force_authenticate(self.user)
+        response = self.client.post("/api/factchecks/", {"title": "Link post"})
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(FactCheck.objects.get(pk=response.data["id"]).body, "")
+
     def test_enqueue_is_throttled(self):
         self.client.force_authenticate(self.user)
         statuses = [self.client.post("/api/factchecks/", {"title": f"Post {i}"}).status_code for i in range(11)]
