@@ -21,13 +21,19 @@ class Claim:
 
 @dataclass(frozen=True)
 class Evidence:
-    """A piece of supporting or contradicting evidence for a claim."""
+    """A published fact-check relevant to a claim (one ClaimReview from the Fact Check Tools API).
+
+    Only ever built from API data, never from model output, so every URL shown
+    to users is one a real fact-checker published.
+    """
 
     claim: Claim
-    source: str  # publisher / site name, e.g. "Reuters Fact Check"
-    url: str
-    summary: str  # e.g. the fact-checker's textual rating, or a snippet
-    rating: str = ""  # raw rating from the source ("False", "Mostly true", ...), if any
+    source: str  # publisher.name, e.g. "AAP FactCheck"
+    url: str  # the fact-check article
+    summary: str  # the review's title, or the rating if there is no title
+    rating: str = ""  # textualRating as published ("False", "Mostly true", ...), free text, not an enum
+    site: str = ""  # publisher.site, e.g. "aap.com.au"
+    review_date: str = ""  # reviewDate as returned (RFC 3339 timestamp), "" if missing
 
 
 @dataclass(frozen=True)

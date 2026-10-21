@@ -169,14 +169,12 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # --- Fact checking ----------------------------------------------------------
 # core.services.factcheck. Keys are server-side only; never exposed to the frontend.
 
-# "mock" (offline, default), "gemini" or "groq". Free tiers are rate limited.
+# "mock" (offline, default) or "gemini" (Google AI Studio). The free tier is rate limited.
 FACT_CHECK_PROVIDER = env("FACT_CHECK_PROVIDER", default="mock")
 FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=20.0)  # seconds per request
 
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
 GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-flash-latest")
-GROQ_API_KEY = env("GROQ_API_KEY", default="")
-GROQ_MODEL = env("GROQ_MODEL", default="openai/gpt-oss-20b")
 
 # Google Fact Check Tools API (evidence). Optional: without it, checks run with no evidence.
 FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
