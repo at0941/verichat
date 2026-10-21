@@ -1,7 +1,9 @@
 from datetime import timedelta
+from io import StringIO
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -37,29 +39,21 @@ class FactCheckEndpointTests(APITestCase):
     def test_unknown_job_is_404(self):
         self.assertEqual(self.client.get("/api/factchecks/999/").status_code, 404)
 
-    def test_enqueue_requires_login(self):
-        response = self.client.post("/api/factchecks/", {"title": "x"})
-        self.assertIn(response.status_code, (401, 403))
-
-    def test_enqueue_returns_202_and_a_pending_job(self):
+    def test_clients_cannot_create_or_change_checks(self):
+        # Checks only start from a post action, never from a client request
         self.client.force_authenticate(self.user)
-        response = self.client.post("/api/factchecks/", {"title": "The moon is cheese", "body": "Fact."})
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(response.data["status"], "PENDING")
-        job = FactCheck.objects.get(pk=response.data["id"])
-        self.assertEqual((job.title, job.body, job.requested_by), ("The moon is cheese", "Fact.", self.user))
-
-    def test_enqueue_with_title_only(self):
-        self.client.force_authenticate(self.user)
-        response = self.client.post("/api/factchecks/", {"title": "Link post"})
-        self.assertEqual(response.status_code, 202)
-        self.assertEqual(FactCheck.objects.get(pk=response.data["id"]).body, "")
-
-    def test_enqueue_is_throttled(self):
-        self.client.force_authenticate(self.user)
-        statuses = [self.client.post("/api/factchecks/", {"title": f"Post {i}"}).status_code for i in range(11)]
-        self.assertEqual(statuses[:10], [202] * 10)
-        self.assertEqual(statuses[10], 429)
+        job = FactCheck.objects.create(title="Existing")
+        requests = [
+            ("post", "/api/factchecks/"),
+            ("put", f"/api/factchecks/{job.pk}/"),
+            ("patch", f"/api/factchecks/{job.pk}/"),
+            ("delete", f"/api/factchecks/{job.pk}/"),
+        ]
+        for method, url in requests:
+            with self.subTest(method=method):
+                response = getattr(self.client, method)(url, {"title": "x", "verdict": "VERIFIED"})
+                self.assertEqual(response.status_code, 405)
+        self.assertEqual(list(FactCheck.objects.values_list("title", "verdict")), [("Existing", "")])
 
 
 SOURCE = {"source": "AAP FactCheck", "site": "aap.com.au", "url": "https://aap.example/wall",
@@ -98,7 +92,7 @@ class FactCheckReadEndpointTests(APITestCase):
             with self.subTest(ids=ids[:20]):
                 self.assertEqual(self.summaries(ids).status_code, 400)
 
-    def test_summaries_need_no_login_and_are_not_throttled_like_posts(self):
+    def test_summaries_need_no_login(self):
         statuses = [self.summaries(self.done.pk).status_code for _ in range(15)]
         self.assertEqual(statuses, [200] * 15)
 
@@ -279,3 +273,36 @@ class ProcessTests(APITestCase):
             job = self.process(self.running_job(), side_effect=KeyError("bug"))
         self.assertEqual(job.status, FactCheck.Status.FAILED)
         self.assertIn("KeyError", job.last_error)
+
+
+class FactcheckCommandTests(APITestCase):
+    def call(self, *args):
+        out = StringIO()
+        call_command("factcheck", *args, stdout=out)
+        return out.getvalue()
+
+    def test_queues_a_pending_job(self):
+        output = self.call("The Wall", "Visible from space.")
+        job = FactCheck.objects.get()
+        self.assertEqual((job.title, job.body, job.status), ("The Wall", "Visible from space.", "PENDING"))
+        self.assertIn(f"#{job.pk}: PENDING", output)
+
+    def test_body_is_optional(self):
+        self.call("Link post")
+        self.assertEqual(FactCheck.objects.get().body, "")
+
+    def test_run_processes_it_straight_away(self):
+        claim = Claim("The Wall is visible from space.")
+        outcome = FactCheckOutcome(Verdict.DISPUTED, 80, "Rated false.", [], [claim])
+        with patch(RUN, return_value=outcome):
+            output = self.call("The Wall", "Visible from space.", "--run")
+        job = FactCheck.objects.get()
+        self.assertEqual((job.status, job.verdict, job.attempts), ("DONE", "DISPUTED", 1))
+        self.assertIn("DONE DISPUTED 80", output)
+
+    def test_run_reuses_a_recent_result_without_rechecking(self):
+        self.call("The Wall", "Visible.")
+        FactCheck.objects.update(status="DONE", verdict="DISPUTED", checked_at=timezone.now())
+        with patch(RUN, side_effect=AssertionError("should not re-check")):
+            self.call("The Wall", "Visible.", "--run")
+        self.assertEqual(FactCheck.objects.count(), 1)
