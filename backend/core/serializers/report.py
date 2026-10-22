@@ -74,6 +74,8 @@ class ReportGroupSerializer(serializers.Serializer):
 
     `status` sums the reports up the way the admin panel does: PENDING if any
     report is pending, else ACTIONED if any was actioned, else DISMISSED.
+    `resolvedAt` / `resolvedBy` are the latest decision on the item, for the
+    history tab; both are null while nothing has been decided.
     """
 
     targetType = serializers.SerializerMethodField()
@@ -82,6 +84,8 @@ class ReportGroupSerializer(serializers.Serializer):
     status = serializers.SerializerMethodField()
     reportCount = serializers.SerializerMethodField()
     latestReportAt = serializers.SerializerMethodField()
+    resolvedAt = serializers.SerializerMethodField()
+    resolvedBy = serializers.SerializerMethodField()
     reports = serializers.SerializerMethodField()
 
     def get_targetType(self, reports) -> str:
@@ -105,6 +109,18 @@ class ReportGroupSerializer(serializers.Serializer):
 
     def get_latestReportAt(self, reports) -> str:
         return serializers.DateTimeField().to_representation(max(report.created_at for report in reports))
+
+    def _latest_decision(self, reports) -> Report | None:
+        decided = [report for report in reports if report.resolved_at]
+        return max(decided, key=lambda report: report.resolved_at) if decided else None
+
+    def get_resolvedAt(self, reports) -> str | None:
+        decision = self._latest_decision(reports)
+        return serializers.DateTimeField().to_representation(decision.resolved_at) if decision else None
+
+    def get_resolvedBy(self, reports) -> str | None:
+        decision = self._latest_decision(reports)
+        return decision.resolved_by.username if decision and decision.resolved_by else None
 
     def get_reports(self, reports) -> list:
         return ReportInGroupSerializer(reports, many=True).data

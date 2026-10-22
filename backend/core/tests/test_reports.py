@@ -1,6 +1,8 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from ..models import Comment, Community, Post, Report, User
@@ -186,3 +188,17 @@ class ReportGroupSerializerTests(APITestCase):
             with self.subTest(statuses=statuses):
                 Report.objects.all().delete()
                 self.assertEqual(self.group(*statuses)["status"], expected)
+
+    def test_latest_decision_is_shown_for_history(self):
+        now = timezone.now()
+        Report.objects.create(reporter=self.alice, post=self.post, reason="spam", status="DISMISSED",
+                              resolved_by=self.bob, resolved_at=now - timedelta(days=2))
+        Report.objects.create(reporter=self.bob, post=self.post, reason="spam", status="ACTIONED",
+                              resolved_by=self.carol, resolved_at=now)
+        data = ReportGroupSerializer(list(Report.objects.all())).data
+        self.assertEqual(data["resolvedBy"], "carol")
+        self.assertIsNotNone(data["resolvedAt"])
+
+    def test_nothing_decided_has_no_resolution(self):
+        data = self.group("PENDING")
+        self.assertEqual((data["resolvedAt"], data["resolvedBy"]), (None, None))

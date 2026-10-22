@@ -93,23 +93,34 @@ class AdminReportPagination(PageNumberPagination):
     max_page_size = 50
 
 
+# Values of the queue's ?status= filter, applied to each item's summed-up status
+# (see ReportGroupSerializer). RESOLVED is the history tab: ACTIONED or DISMISSED.
+QUEUE_STATUSES = ("PENDING", "RESOLVED", "ACTIONED", "DISMISSED")
+
+
 class AdminReportListView(APIView):
-    """The moderation queue (FR-13, FR-14), one page of reported items at a time. Admins only.
+    """The moderation queue and its history (FR-13, FR-14), one page of reported items at a time. Admins only.
 
     GET /api/admin/reports/?status=PENDING&page=2&pageSize=20
         Responds {count, next, previous, results}, where each result is one
         reported post or comment with all of its reports (ReportGroupSerializer)
-        and `count` is the number of items, not reports. Items are ordered by
-        their latest report, newest first.
+        and `count` is the number of items, not reports.
 
         Pages hold whole items rather than single reports, so an item's
         reports are never split across pages (the panel used to group them
         itself, which paging per report would break).
 
-        `status` filters items by their summed-up status: PENDING means items
-        with at least one pending report, and they come with all their
-        reports, resolved ones included, for context. 400 if it isn't one of
-        Report.Status.
+        `status` picks which items, by their summed-up status:
+          - PENDING: the active queue, items with at least one pending report,
+            ordered by their latest report, newest first
+          - RESOLVED: the history tab, items whose reports have all been
+            actioned or dismissed, ordered by their latest decision, newest first
+          - ACTIONED / DISMISSED: just one kind of history, ordered the same way
+          - left out: every item, ordered by its latest report
+        An item is in either the active queue or the history, never both: one
+        that was dismissed and then reported again is back in the queue. Each
+        item comes with all its reports, earlier resolved ones included, for
+        context. 400 for any other value.
 
         With ?status=PENDING, resolving an item takes it off the list and
         moves later items up a page, so after acting the panel should reload
@@ -120,15 +131,19 @@ class AdminReportListView(APIView):
     pagination_class = AdminReportPagination
 
     def get(self, request):
-        # TODO: validate ?status= against Report.Status (400 otherwise).
-        # TODO: build the list of reported items, newest latest report first:
+        # TODO: validate ?status= against QUEUE_STATUSES (400 otherwise).
+        # TODO: build the list of reported items:
         #   Report.objects.values("post_id", "comment_id")
         #       .annotate(latest=Max("created_at"),
+        #                 latest_decision=Max("resolved_at"),
         #                 pending=Count("pk", filter=Q(status=Report.Status.PENDING)),
         #                 actioned=Count("pk", filter=Q(status=Report.Status.ACTIONED)))
-        #       .order_by("-latest", "-post_id", "-comment_id")
-        #   then filter it by status using those counts: PENDING -> pending > 0;
-        #   ACTIONED -> pending == 0 and actioned > 0; DISMISSED -> both 0.
+        #   then filter it by status using those counts:
+        #     PENDING -> pending > 0; RESOLVED -> pending == 0;
+        #     ACTIONED -> pending == 0 and actioned > 0; DISMISSED -> pending == 0 and actioned == 0.
+        # TODO: order the active queue (and no filter) by ("-latest", "-post_id", "-comment_id"), and the
+        #   history statuses by ("-latest_decision", "-post_id", "-comment_id"); the ids keep ties in a
+        #   fixed order so pages don't overlap.
         # TODO: paginator = self.pagination_class(); page = paginator.paginate_queryset(items, request, view=self)
         # TODO: fetch the Reports for just that page's targets in one query (Q(post_id__in=...) |
         #   Q(comment_id__in=...)), with select_related("reporter", "resolved_by", "post__author",
