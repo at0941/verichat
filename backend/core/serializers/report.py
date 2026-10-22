@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
-from ..models import Report
+from ..models import Comment, Post, Report
+
+ALREADY_REPORTED = "You've already reported this."
 
 
 class ReportSerializer(serializers.ModelSerializer):
@@ -64,11 +66,22 @@ class ReportCreateSerializer(serializers.Serializer):
     detail = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
-        # TODO: look up the Post or Comment named by targetType/targetId; raise
-        # ValidationError({"targetId": ...}) if it doesn't exist or is already removed.
-        # TODO: raise ValidationError if request.user has already reported it (the
-        # unique constraints would otherwise surface as an IntegrityError).
-        # TODO: put the object in attrs["post"] or attrs["comment"] and drop targetType/targetId.
+        target_type = attrs.pop("targetType")
+        target_id = attrs.pop("targetId")
+
+        # Removed content can't be reported again; neither can a comment whose post is gone
+        if target_type == "post":
+            target = Post.objects.filter(pk=target_id, removed=False).first()
+        else:
+            target = Comment.objects.filter(pk=target_id, removed=False, post__removed=False).first()
+        if target is None:
+            raise serializers.ValidationError({"targetId": f"That {target_type} doesn't exist."})
+
+        reporter = self.context["request"].user
+        if Report.objects.filter(reporter=reporter, **{target_type: target}).exists():
+            raise serializers.ValidationError(ALREADY_REPORTED)
+
+        attrs[target_type] = target
         return attrs
 
 

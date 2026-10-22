@@ -1,5 +1,13 @@
+from django.db import IntegrityError, transaction
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from ..models import Report
+from ..serializers import ReportCreateSerializer
+from ..serializers.report import ALREADY_REPORTED
 
 # Reporting is open to any signed-in user (FR-12). Everything under
 # /api/admin/ is restricted to admins (is_staff) by IsAdminUser (FR-18).
@@ -19,11 +27,25 @@ class ReportCreateView(APIView):
     throttle_scope = "report"
 
     def post(self, request):
-        # TODO: validate with ReportCreateSerializer(data=request.data, context={"request": request}),
-        # create the Report with reporter=request.user and the post or comment
-        # validate() resolved, and return {"id": report.pk} with status 201.
-        # TODO: add a "report" rate to DEFAULT_THROTTLE_RATES in settings.
-        raise NotImplementedError
+        serializer = ReportCreateSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data  # validate() has resolved the target into "post" or "comment"
+
+        try:
+            # The savepoint keeps a duplicate from breaking the surrounding transaction
+            with transaction.atomic():
+                report = Report.objects.create(
+                    reporter=request.user,
+                    post=data.get("post"),
+                    comment=data.get("comment"),
+                    reason=data["reason"],
+                    detail=data["detail"],
+                )
+        except IntegrityError:
+            # Two submits at once can both pass validate()'s check; the unique constraint catches the second
+            raise ValidationError(ALREADY_REPORTED) from None
+
+        return Response({"id": report.pk}, status=status.HTTP_201_CREATED)
 
 
 class MyReportsView(APIView):
