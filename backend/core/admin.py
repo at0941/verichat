@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
-from .models import AuthToken, FactCheck, User
+from .models import AuthToken, Community, CommunityMembership, FactCheck, Post, PostVote, User
 
 
 @admin.register(User)
@@ -30,3 +30,44 @@ class FactCheckAdmin(admin.ModelAdmin):
     search_fields = ["title", "requested_by__username"]
     list_select_related = ["requested_by"]
     readonly_fields = ["created_at", "updated_at", "checked_at"]
+
+
+class CommunityMembershipInline(admin.TabularInline):
+    model = CommunityMembership
+    extra = 0
+    autocomplete_fields = ["user"]
+    readonly_fields = ["joined_at"]
+
+
+@admin.register(Community)
+class CommunityAdmin(admin.ModelAdmin):
+    list_display = ["name", "member_count", "created_at"]
+    search_fields = ["name", "description"]
+    readonly_fields = ["created_at"]
+    inlines = [CommunityMembershipInline]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).with_member_count()
+
+    @admin.display(ordering="member_count")
+    def member_count(self, obj):
+        return obj.member_count
+
+
+@admin.register(Post)
+class PostAdmin(admin.ModelAdmin):
+    list_display = ["id", "title", "community", "author", "is_pinned", "removed", "created_at"]
+    list_filter = ["is_pinned", "removed", "community"]
+    search_fields = ["title", "body", "author__username"]
+    list_select_related = ["community", "author"]
+    autocomplete_fields = ["community", "author"]
+    readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(PostVote)
+class PostVoteAdmin(admin.ModelAdmin):
+    list_display = ["post", "user", "value", "created_at"]
+    list_filter = ["value"]
+    list_select_related = ["post", "user"]
+    autocomplete_fields = ["post", "user"]
+    readonly_fields = ["created_at"]

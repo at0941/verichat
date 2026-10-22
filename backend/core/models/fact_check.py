@@ -14,11 +14,12 @@ class FactCheck(models.Model):
     PENDING/RUNNING, so the "Checking…" badge survives refreshes and is the
     same for every viewer.
 
-    TODO: once the Post model exists, add
-        post = models.ForeignKey("core.Post", on_delete=models.CASCADE, related_name="fact_checks")
-    and have creating/editing a post enqueue a check. Until then the title and
-    body are snapshotted here, which is worth keeping anyway: a check judges the
-    text as it was when checked, not after later edits.
+    Posts point here (Post.fact_check), not the other way round: enqueue()
+    reuses a job for identical text, so several posts can share one check.
+    The title and body are snapshotted here because a check judges the text
+    as it was when checked, not after later edits.
+
+    TODO: have editing a post enqueue a fresh check for it (creating one does).
     """
 
     class Status(models.TextChoices):
