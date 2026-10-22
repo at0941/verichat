@@ -62,6 +62,8 @@ export interface Post {
   userVote: 1 | -1 | 0;
   commentCount: number;
   factCheck: FactCheckResult | null;
+  /** The backend fact-check this post's `factCheck` comes from; absent on mock posts. */
+  factCheckId?: string | null;
   createdAt: string;
   isPinned?: boolean;
   removed?: boolean;
@@ -114,3 +116,69 @@ export interface ApiUser {
   createdAt: string;
 }
 export type ApiResult<T> = ApiResponse<T> | ApiError;
+
+/** A post exactly as the Django API returns it (core.serializers.PostSerializer). */
+export interface ApiPost {
+  id: number;
+  title: string;
+  body: string;
+  url: string; // "" if none
+  communityId: number;
+  communityName: string;
+  authorId: number | null; // null once the author's account is deleted
+  authorUsername: string | null;
+  upvotes: number;
+  downvotes: number;
+  userVote: 1 | -1 | 0;
+  commentCount: number;
+  factCheckId: number | null;
+  createdAt: string;
+  isPinned: boolean;
+  removed: boolean;
+  removedAt: string | null;
+}
+
+/** One page of the feed (GET /api/posts/). */
+export interface ApiPostPage {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  asOf: string; // send back on later pages of the same browse
+  results: ApiPost[];
+}
+
+/** The vote totals POST /api/posts/:id/vote/ responds with. */
+export interface ApiVoteTotals {
+  upvotes: number;
+  downvotes: number;
+  userVote: 1 | -1 | 0;
+}
+
+/** A community exactly as the Django API returns it (core.serializers.CommunitySerializer). */
+export interface ApiCommunity {
+  id: number;
+  name: string;
+  description: string;
+  memberCount: number;
+  bannerColor: string; // 6 hex digits without "#", or "" if unset
+  createdAt: string;
+}
+
+/** A fact-check badge as GET /api/factchecks/?ids= returns it (FactCheckSummarySerializer). */
+export interface ApiFactCheckSummary {
+  id: number;
+  status: "PENDING" | "RUNNING" | "DONE" | "FAILED";
+  verdict: "VERIFIED" | "DISPUTED" | "UNVERIFIABLE" | ""; // "" until DONE
+  confidence: number | null;
+  sourceCount: number;
+  checkedAt: string | null;
+  pollAfter: number | null; // seconds until worth asking again; null once finished
+}
+
+/** A full fact-check as GET /api/factchecks/:id/ returns it (FactCheckSerializer). */
+export interface ApiFactCheck extends ApiFactCheckSummary {
+  explanation: string;
+  claims: string[];
+  sources: { source: string; site: string; url: string; summary: string; rating: string; reviewDate: string; claim: string }[];
+  createdAt: string;
+}

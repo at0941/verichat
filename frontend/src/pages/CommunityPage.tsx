@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
-import { fetchCommunities } from "../services/api";
+import { fetchCommunities } from "../services/communities";
 import PostList from "../components/PostList";
 import SidebarLayout from "../components/SidebarLayout";
 import SortBar, { useSortPreference } from "../components/SortBar";
@@ -22,7 +22,7 @@ interface Props {
 }
 
 export default function CommunityPage({ communityId, onNavigate, onAuthRequired }: Props) {
-  const { posts, loadingPosts, loadPosts } = usePosts();
+  const { posts, loadingPosts, loadPosts, loadMore, hasMore, loadingMore, postsError } = usePosts();
   const { user } = useAuth();
   const [sort, setSort] = useSortPreference();
   const [communities, setCommunities] = useState<Community[] | null>(null);
@@ -89,6 +89,10 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
       <PostList
         posts={communityPosts}
         loading={loadingPosts}
+        error={postsError}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={loadMore}
         onNavigate={onNavigate}
         onAuthRequired={onAuthRequired}
         emptyMessage={`No posts in r/${community?.name ?? "this community"} yet. Start the conversation.`}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchCommunities, searchContent, type SearchResults } from "../services/api";
+import { searchContent, type SearchResults } from "../services/api";
+import { fetchCommunities } from "../services/communities";
 import PostList from "../components/PostList";
 import SidebarLayout from "../components/SidebarLayout";
 import { CommunitiesCard, CommunityIcon, FactCheckCard, formatNum } from "../components/SidebarCards";

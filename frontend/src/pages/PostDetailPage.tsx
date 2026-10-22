@@ -7,7 +7,8 @@ import VoteButtons from "../components/VoteButtons";
 import ReportModal from "../components/ReportModal";
 import SidebarLayout from "../components/SidebarLayout";
 import { CommunitySummaryCard, FactCheckCard } from "../components/SidebarCards";
-import { fetchCommunities } from "../services/api";
+import { fetchCommunities } from "../services/communities";
+import { DEFAULT_POLL_MS, fetchFactCheck, isCheckPending, toFactCheckResult } from "../services/factChecks";
 import { removeComment, restoreComment } from "../services/moderation";
 import type { Post, Comment, Community, Page } from "../types";
 
@@ -40,6 +41,25 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
       setLoading(false);
     });
   }, [postId, getPost, getComments]);
+
+  // A post just submitted lands here while its fact-check is still running:
+  // keep asking until the verdict is in, then show it with its explanation.
+  const pendingCheckId = post && isCheckPending(post) ? post.factCheckId! : null;
+  const [pollTick, setPollTick] = useState(0);
+  useEffect(() => {
+    if (!pendingCheckId) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const check = await fetchFactCheck(pendingCheckId);
+      if (cancelled) return;
+      if (check) setPost((p) => (p && p.factCheckId === pendingCheckId ? { ...p, factCheck: toFactCheckResult(check) } : p));
+      setPollTick((t) => t + 1);
+    }, DEFAULT_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pendingCheckId, pollTick]);
 
   async function handleComment(e: SubmitEvent<HTMLFormElement>, parentId: string | null = null) {
     e.preventDefault();
@@ -123,7 +143,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
       </nav>
 
       {/* Post */}
-      <PostCard post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} compact={false} />
+      <PostCard post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} compact={false} onPostChange={setPost} />
 
       {/* Fact check — full expanded view */}
       {post.factCheck && (

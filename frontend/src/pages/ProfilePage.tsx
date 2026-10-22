@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useAuth } from "../context/AuthContext";
-import { fetchUser, fetchPosts } from "../services/api";
+import { fetchUser } from "../services/api";
+import { fetchPostPage } from "../services/posts";
 import {
   removeProfilePicture,
   updateProfile,
@@ -28,6 +29,7 @@ const DISPLAY_NAME_MAX = 30;
 const BIO_MAX = 200;
 const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const PROFILE_POST_LIMIT = 50; // newest posts shown on a profile (the API's max page size)
 
 export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Props) {
   const { user: currentUser, setUser } = useAuth();
@@ -54,7 +56,10 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([fetchUser(userId), fetchPosts("new")]).then(([u, allPosts]) => {
+    Promise.all([
+      fetchUser(userId),
+      fetchPostPage({ sort: "new", authorId: userId }, 1, undefined, PROFILE_POST_LIMIT),
+    ]).then(([u, page]) => {
       setProfile(u);
       if (u) {
         setDisplayName(u.displayName ?? "");
@@ -62,7 +67,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
         setAvatarColor(u.avatarColor);
         setAvatarImage(u.avatarImage ?? "");
       }
-      setPosts(allPosts.filter((p) => p.authorId === userId));
+      setPosts(page.data?.posts ?? []);
       setLoading(false);
     });
   }, [userId]);
