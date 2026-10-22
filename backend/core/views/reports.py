@@ -1,6 +1,7 @@
 from django.db import IntegrityError, transaction
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -84,22 +85,55 @@ class MyReportsView(APIView):
         return Response({"reported": reported})
 
 
-class AdminReportListView(APIView):
-    """The moderation queue (FR-13, FR-14). Admins only.
+class AdminReportPagination(PageNumberPagination):
+    """20 reported items per page by default; the panel may ask for ?pageSize=x, up to 50."""
 
-    GET /api/admin/reports/?status=PENDING
-        Reports newest first, optionally filtered by status, each with a
-        snapshot of its target (see ReportSerializer). The admin panel groups
-        them by target itself.
+    page_size = 20
+    page_size_query_param = "pageSize"
+    max_page_size = 50
+
+
+class AdminReportListView(APIView):
+    """The moderation queue (FR-13, FR-14), one page of reported items at a time. Admins only.
+
+    GET /api/admin/reports/?status=PENDING&page=2&pageSize=20
+        Responds {count, next, previous, results}, where each result is one
+        reported post or comment with all of its reports (ReportGroupSerializer)
+        and `count` is the number of items, not reports. Items are ordered by
+        their latest report, newest first.
+
+        Pages hold whole items rather than single reports, so an item's
+        reports are never split across pages (the panel used to group them
+        itself, which paging per report would break).
+
+        `status` filters items by their summed-up status: PENDING means items
+        with at least one pending report, and they come with all their
+        reports, resolved ones included, for context. 400 if it isn't one of
+        Report.Status.
+
+        With ?status=PENDING, resolving an item takes it off the list and
+        moves later items up a page, so after acting the panel should reload
+        the page it's on rather than step to the next.
     """
 
     permission_classes = [IsAdminUser]
+    pagination_class = AdminReportPagination
 
     def get(self, request):
-        # TODO: Report.objects.select_related("reporter", "resolved_by", "post__author",
-        # "comment__author"), filtered by ?status= if given (400 if it isn't one of
-        # Report.Status), serialized with ReportSerializer(many=True).
-        # TODO: decide whether this needs paginating once there are many reports.
+        # TODO: validate ?status= against Report.Status (400 otherwise).
+        # TODO: build the list of reported items, newest latest report first:
+        #   Report.objects.values("post_id", "comment_id")
+        #       .annotate(latest=Max("created_at"),
+        #                 pending=Count("pk", filter=Q(status=Report.Status.PENDING)),
+        #                 actioned=Count("pk", filter=Q(status=Report.Status.ACTIONED)))
+        #       .order_by("-latest", "-post_id", "-comment_id")
+        #   then filter it by status using those counts: PENDING -> pending > 0;
+        #   ACTIONED -> pending == 0 and actioned > 0; DISMISSED -> both 0.
+        # TODO: paginator = self.pagination_class(); page = paginator.paginate_queryset(items, request, view=self)
+        # TODO: fetch the Reports for just that page's targets in one query (Q(post_id__in=...) |
+        #   Q(comment_id__in=...)), with select_related("reporter", "resolved_by", "post__author",
+        #   "comment__author"), newest first; group them per target, keeping the page's order.
+        # TODO: return paginator.get_paginated_response(ReportGroupSerializer(groups, many=True).data).
         raise NotImplementedError
 
 

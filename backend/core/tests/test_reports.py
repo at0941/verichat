@@ -4,6 +4,7 @@ from django.core.cache import cache
 from rest_framework.test import APITestCase
 
 from ..models import Comment, Community, Post, Report, User
+from ..serializers import ReportGroupSerializer
 
 URL = "/api/reports/"
 
@@ -151,3 +152,37 @@ class MyReportsTests(APITestCase):
     def test_signed_out_users_get_401(self):
         res = self.client.get("/api/reports/mine/", {"targetType": "post", "targetId": self.post.pk})
         self.assertEqual(res.status_code, 401)
+
+
+class ReportGroupSerializerTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user("alice", "alice@example.com", "pw")
+        self.bob = User.objects.create_user("bob", "bob@example.com", "pw")
+        self.carol = User.objects.create_user("carol", "carol@example.com", "pw")
+        community = Community.objects.create(name="science")
+        self.post = Post.objects.create(title="A post", body="Body", author=self.alice, community=community)
+
+    def group(self, *statuses):
+        reports = [
+            Report.objects.create(reporter=user, post=self.post, reason="spam", status=status)
+            for user, status in zip([self.alice, self.bob, self.carol], statuses)
+        ]
+        return ReportGroupSerializer(list(reversed(reports))).data
+
+    def test_one_entry_per_item_with_its_reports(self):
+        data = self.group("PENDING", "DISMISSED")
+        self.assertEqual((data["targetType"], data["targetId"], data["reportCount"]), ("post", self.post.pk, 2))
+        self.assertEqual(data["target"]["title"], "A post")
+        self.assertEqual([r["reportedBy"] for r in data["reports"]], ["bob", "alice"])
+        self.assertNotIn("target", data["reports"][0])
+
+    def test_status_sums_up_the_reports(self):
+        cases = [
+            (("PENDING", "ACTIONED", "DISMISSED"), "PENDING"),
+            (("ACTIONED", "DISMISSED"), "ACTIONED"),
+            (("DISMISSED", "DISMISSED"), "DISMISSED"),
+        ]
+        for statuses, expected in cases:
+            with self.subTest(statuses=statuses):
+                Report.objects.all().delete()
+                self.assertEqual(self.group(*statuses)["status"], expected)

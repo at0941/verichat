@@ -42,14 +42,72 @@ class ReportSerializer(serializers.ModelSerializer):
         return report.post_id or report.comment_id
 
     def get_target(self, report) -> dict:
-        item = report.post or report.comment
-        return {
-            "postId": report.post_id or report.comment.post_id,
-            "title": report.post.title if report.post else None,
-            "body": item.body,
-            "authorUsername": item.author.username if item.author else None,
-            "removed": item.removed,
-        }
+        return _target_snapshot(report)
+
+
+def _target_snapshot(report: Report) -> dict:
+    """What the reported post or comment says, for showing alongside its reports."""
+    item = report.post or report.comment
+    return {
+        "postId": report.post_id or report.comment.post_id,
+        "title": report.post.title if report.post else None,
+        "body": item.body,
+        "authorUsername": item.author.username if item.author else None,
+        "removed": item.removed,
+    }
+
+
+class ReportInGroupSerializer(ReportSerializer):
+    """One report inside a ReportGroupSerializer entry: the target is on the group, so it isn't repeated."""
+
+    class Meta(ReportSerializer.Meta):
+        fields = ["id", "reason", "detail", "reportedBy", "status", "createdAt", "resolvedAt", "resolvedBy"]
+        read_only_fields = fields
+
+
+class ReportGroupSerializer(serializers.Serializer):
+    """One reported post or comment with all of its reports: an entry in the moderation queue (FR-13, FR-14).
+
+    The instance is the list of Report objects for one target, newest first,
+    each with the select_related ReportSerializer expects. Grouping happens
+    server-side so a page of the queue never splits an item's reports.
+
+    `status` sums the reports up the way the admin panel does: PENDING if any
+    report is pending, else ACTIONED if any was actioned, else DISMISSED.
+    """
+
+    targetType = serializers.SerializerMethodField()
+    targetId = serializers.SerializerMethodField()
+    target = serializers.SerializerMethodField()
+    status = serializers.SerializerMethodField()
+    reportCount = serializers.SerializerMethodField()
+    latestReportAt = serializers.SerializerMethodField()
+    reports = serializers.SerializerMethodField()
+
+    def get_targetType(self, reports) -> str:
+        return reports[0].target_type
+
+    def get_targetId(self, reports) -> int:
+        return reports[0].post_id or reports[0].comment_id
+
+    def get_target(self, reports) -> dict:
+        return _target_snapshot(reports[0])
+
+    def get_status(self, reports) -> str:
+        statuses = {report.status for report in reports}
+        for status in (Report.Status.PENDING, Report.Status.ACTIONED):
+            if status in statuses:
+                return status
+        return Report.Status.DISMISSED
+
+    def get_reportCount(self, reports) -> int:
+        return len(reports)
+
+    def get_latestReportAt(self, reports) -> str:
+        return serializers.DateTimeField().to_representation(max(report.created_at for report in reports))
+
+    def get_reports(self, reports) -> list:
+        return ReportInGroupSerializer(reports, many=True).data
 
 
 class ReportCreateSerializer(serializers.Serializer):
