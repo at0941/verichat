@@ -179,6 +179,16 @@ export interface ApiFactCheckSummary {
 export interface ApiFactCheck extends ApiFactCheckSummary {
   explanation: string;
   claims: string[];
-  sources: { source: string; site: string; url: string; summary: string; rating: string; reviewDate: string; claim: string }[];
+  /** Published fact-checks first ("FACT_CHECK"), then pages the model found searching ("WEB"; no rating, date or claim). */
+  sources: {
+    source: string;
+    site: string;
+    url: string;
+    summary: string;
+    rating: string;
+    reviewDate: string;
+    claim: string;
+    kind: "FACT_CHECK" | "WEB";
+  }[];
   createdAt: string;
 }
