@@ -14,6 +14,7 @@ import AvatarCropper, {
   type ImageSize,
 } from "../components/AvatarCropper";
 import PostCard from "../components/PostCard";
+import { useToast } from "../components/Toast";
 import type { ApiError, User, Post, Page } from "../types";
 
 interface Props {
@@ -37,6 +38,7 @@ const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Props) {
   const { user: currentUser, setUser } = useAuth();
+  const toast = useToast();
   const [profile, setProfile] = useState<User | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,7 +49,6 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const [bio, setBio] = useState("");
   const [avatarColor, setAvatarColor] = useState("");
   const [avatarImage, setAvatarImage] = useState("");
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   // avatarImage is only the preview URL; avatarFile is what actually gets uploaded.
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   // How the new picture is framed, and its real size so the small previews can show that framing
@@ -147,8 +148,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     resetForm(latest);
     setSaving(false);
     setEditing(false);
-    setSaveMsg("Saved!");
-    setTimeout(() => setSaveMsg(null), 2500);
+    toast.show("Profile saved");
   }
 
   function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -292,11 +292,6 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
               </button>
             )}
 
-            {saveMsg && (
-              <span style={{ fontSize: "12px", color: "#10b981", fontFamily: "JetBrains Mono, monospace" }}>
-                ✓ {saveMsg}
-              </span>
-            )}
           </div>
 
           {!editing ? (
