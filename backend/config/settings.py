@@ -171,12 +171,12 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # "mock" (offline, default) or "gemini" (Google AI Studio). The free tier is rate limited.
 FACT_CHECK_PROVIDER = env("FACT_CHECK_PROVIDER", default="mock")
-# Seconds per request. Generous because checks run in the background worker, and the latest Gemini
-# Flash has taken 60-80 seconds per call (Flash-Lite answers the same request in a few seconds).
-FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=120.0)
+FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=20.0)  # seconds per request
 
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
-GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-flash-latest")
+# Flash-Lite answers in a few seconds and has its own free quota. The full Flash model
+# ("gemini-flash-latest") has taken 60-80 seconds per call; raise FACT_CHECK_TIMEOUT if you switch to it.
+GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-3.5-flash-lite")
 
 # Google Fact Check Tools API (evidence). Optional: without it, checks run with no evidence.
 FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
