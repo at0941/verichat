@@ -12,6 +12,7 @@ from ..services import factcheck_queue
 from ..services.factcheck import (
     Claim,
     Evidence,
+    EvidenceKind,
     FactCheckError,
     FactCheckOutcome,
     FactCheckUnavailable,
@@ -240,9 +241,21 @@ class ProcessTests(APITestCase):
         self.assertEqual(job.sources, [{
             "source": "AAP FactCheck", "site": "aap.com.au", "url": "https://aap.example/wall",
             "summary": "No, you can't", "rating": "False", "reviewDate": "2024-03-01T00:00:00Z", "claim": claim.text,
+            "kind": "FACT_CHECK",
         }])
         self.assertIsNotNone(job.checked_at)
         self.assertEqual(job.last_error, "")
+
+    def test_web_results_are_saved_after_fact_checks_without_a_claim(self):
+        claim = Claim("The Great Wall of China is visible from space.")
+        fact_check = Evidence(claim, "AAP FactCheck", "https://aap.example/wall", "No, you can't", "False")
+        web = Evidence(None, "nasa.gov", "https://search.example/redirect/1", "nasa.gov", site="nasa.gov",
+                       kind=EvidenceKind.WEB)
+        outcome = FactCheckOutcome(Verdict.DISPUTED, 90, "Rated false.", [fact_check, web], [claim])
+
+        job = self.process(self.running_job(), return_value=outcome)
+
+        self.assertEqual([(s["kind"], s["claim"]) for s in job.sources], [("FACT_CHECK", claim.text), ("WEB", "")])
 
     def test_unavailable_reschedules_with_retry_after(self):
         before = timezone.now()

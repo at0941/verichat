@@ -19,21 +19,31 @@ class Claim:
     text: str
 
 
+class EvidenceKind(StrEnum):
+    """Where a piece of evidence came from. Published fact-checks outweigh web results."""
+
+    FACT_CHECK = "FACT_CHECK"  # a ClaimReview from the Fact Check Tools API
+    WEB = "WEB"  # a page the model found through Google Search grounding
+
+
 @dataclass(frozen=True)
 class Evidence:
-    """A published fact-check relevant to a claim (one ClaimReview from the Fact Check Tools API).
+    """A source behind a verdict: a published fact-check, or a web page the model searched.
 
-    Only ever built from API data, never from model output, so every URL shown
-    to users is one a real fact-checker published.
+    Only ever built from API data, never from model output: fact-checks from
+    the Fact Check Tools API response, web results from Gemini's grounding
+    metadata. So every URL shown to users is one an API returned, not one the
+    model wrote.
     """
 
-    claim: Claim
-    source: str  # publisher.name, e.g. "AAP FactCheck"
-    url: str  # the fact-check article
-    summary: str  # the review's title, or the rating if there is no title
+    claim: Claim | None  # the claim a fact-check matched; None for web results, which aren't tied to one
+    source: str  # publisher.name, e.g. "AAP FactCheck"; for web results the site's name
+    url: str  # the fact-check article, or the web result's link
+    summary: str  # the review's title, or the rating if there is no title; the page title for web results
     rating: str = ""  # textualRating as published ("False", "Mostly true", ...), free text, not an enum
     site: str = ""  # publisher.site, e.g. "aap.com.au"
     review_date: str = ""  # reviewDate as returned (RFC 3339 timestamp), "" if missing
+    kind: EvidenceKind = EvidenceKind.FACT_CHECK
 
 
 @dataclass(frozen=True)
@@ -43,7 +53,7 @@ class FactCheckOutcome:
     verdict: Verdict
     confidence: int  # 0-100
     explanation: str
-    sources: list[Evidence] = field(default_factory=list)
+    sources: list[Evidence] = field(default_factory=list)  # published fact-checks first, then web results
     claims: list[Claim] = field(default_factory=list)
 
     @classmethod

@@ -4,11 +4,12 @@ from unittest.mock import patch
 import httpx
 from django.test import SimpleTestCase, override_settings
 
-from ..services.factcheck import Claim, Evidence, FactCheckError, FactCheckUnavailable, Verdict
+from ..services.factcheck import Claim, Evidence, EvidenceKind, FactCheckError, FactCheckUnavailable, Verdict
 from ..services.factcheck.evidence import MAX_RESULTS_PER_CLAIM, search_fact_checks
 from ..services.factcheck.pipeline import (
     MAX_CLAIM_LENGTH,
     MAX_EXPLANATION_LENGTH,
+    WEB_ONLY_MAX_CONFIDENCE,
     extract_claims,
     gather_evidence,
     judge,
@@ -19,6 +20,7 @@ from ..services.factcheck.prompts import (
     CLAIMS_PROMPT,
     CLAIMS_SCHEMA,
     MAX_CLAIMS,
+    NO_FACT_CHECKS,
     VERDICT_PROMPT,
     VERDICT_SCHEMA,
 )
@@ -68,12 +70,21 @@ class MockProviderTests(SimpleTestCase):
         outcome = parse_outcome(MockProvider().generate_json("x", VERDICT_SCHEMA), [], [])
         self.assertIn(outcome.verdict, list(Verdict))
 
+    def test_grounded_call_finds_no_web_results(self):
+        data, web = MockProvider().generate_grounded_json("prompt", VERDICT_SCHEMA)
+        self.assertIn("verdict", data)
+        self.assertEqual(web, [])
+
     def test_is_deterministic(self):
         mock = MockProvider()
         self.assertEqual(mock.generate_json("same", VERDICT_SCHEMA), mock.generate_json("same", VERDICT_SCHEMA))
 
 
 class PromptTests(SimpleTestCase):
+    def test_verdict_prompt_puts_fact_checks_above_search(self):
+        self.assertIn("Always search the web for each claim", VERDICT_PROMPT)
+        self.assertIn("Published fact-checks outweigh web results", VERDICT_PROMPT)
+
     def test_verdict_prompt_names_every_verdict(self):
         for verdict in Verdict:
             self.assertIn(f"- {verdict.value}:", VERDICT_PROMPT)
@@ -117,6 +128,9 @@ class FakeProvider:
             raise AssertionError("the verdict step should not have been reached")
         self.prompts.append(prompt)
         return self.claims_reply
+
+    def generate_grounded_json(self, prompt, schema):
+        return self.generate_json(prompt, schema), []
 
 
 class ExtractClaimsTests(SimpleTestCase):
@@ -174,19 +188,23 @@ class PipelineTests(SimpleTestCase):
 
 
 class VerdictProvider:
-    """Answers both steps with canned replies and records the verdict prompt."""
+    """Answers both steps with canned replies, "finds" `web` when searching, and records the verdict prompt."""
 
     name = "verdict"
 
-    def __init__(self, claims=("The Great Wall of China is visible from space.",)):
+    def __init__(self, claims=("The Great Wall of China is visible from space.",), web=()):
         self.claims = list(claims)
+        self.web = list(web)
         self.verdict_prompts = []
 
     def generate_json(self, prompt, schema):
         if schema is VERDICT_SCHEMA:
-            self.verdict_prompts.append(prompt)
-            return {"verdict": "DISPUTED", "confidence": 90, "explanation": "AAP FactCheck rated it false."}
+            raise AssertionError("the verdict step should search (generate_grounded_json)")
         return {"claims": self.claims}
+
+    def generate_grounded_json(self, prompt, schema):
+        self.verdict_prompts.append(prompt)
+        return {"verdict": "DISPUTED", "confidence": 90, "explanation": "AAP FactCheck rated it false."}, self.web
 
 
 class JudgeTests(SimpleTestCase):
@@ -196,10 +214,35 @@ class JudgeTests(SimpleTestCase):
         site="aap.com.au", review_date="2024-03-01T00:00:00Z",
     )
 
-    def test_no_evidence_is_unverifiable_without_calling_the_model(self):
-        outcome = judge(FakeProvider({}), [self.wall], [])
-        self.assertEqual(outcome.verdict, Verdict.UNVERIFIABLE)
-        self.assertEqual(outcome.claims, [self.wall])
+    nasa = Evidence(None, "nasa.gov", "https://search.example/redirect/1", "nasa.gov", site="nasa.gov",
+                    kind=EvidenceKind.WEB)
+
+    def test_searches_even_without_fact_checks_but_caps_confidence(self):
+        provider = VerdictProvider(web=[self.nasa])
+        outcome = judge(provider, [self.wall], [])
+        self.assertIn(f"<evidence>\n{NO_FACT_CHECKS}\n</evidence>", provider.verdict_prompts[0])
+        self.assertEqual(outcome.verdict, Verdict.DISPUTED)
+        self.assertEqual(outcome.confidence, WEB_ONLY_MAX_CONFIDENCE)
+        self.assertEqual(outcome.sources, [self.nasa])
+
+    def test_nothing_found_anywhere_is_unverifiable(self):
+        provider = VerdictProvider()
+        outcome = judge(provider, [self.wall], [])
+        self.assertEqual(len(provider.verdict_prompts), 1)  # it still searched
+        self.assertEqual((outcome.verdict, outcome.confidence), (Verdict.UNVERIFIABLE, 0))
+        self.assertEqual((outcome.claims, outcome.sources), ([self.wall], []))
+
+    def test_still_searches_when_fact_checks_exist_and_lists_them_first(self):
+        provider = VerdictProvider(web=[self.nasa])
+        outcome = judge(provider, [self.wall], [self.aap])
+        self.assertEqual(len(provider.verdict_prompts), 1)
+        self.assertEqual(outcome.confidence, 90)  # backed by a fact-check, so not capped
+        self.assertEqual(outcome.sources, [self.aap, self.nasa])
+
+    def test_web_result_repeating_a_fact_check_is_dropped(self):
+        duplicate = Evidence(None, "aap.com.au", self.aap.url, "aap.com.au", kind=EvidenceKind.WEB)
+        outcome = judge(VerdictProvider(web=[duplicate]), [self.wall], [self.aap])
+        self.assertEqual(outcome.sources, [self.aap])
 
     def test_prompt_lists_numbered_claims_and_evidence(self):
         provider = VerdictProvider()
@@ -289,17 +332,66 @@ def gemini_reply(text, finish_reason="STOP"):
 
 
 class GeminiProviderTests(SimpleTestCase):
-    def generate(self, handler, schema=VERDICT_SCHEMA):
-        """Call generate_json against a fake API; `handler` gets each request."""
+    def provider(self, handler, **kwargs):
+        """A GeminiProvider talking to a fake API; `handler` gets each request."""
         self.requests = []
 
         def record(request):
             self.requests.append(request)
             return handler(request)
 
-        provider = GeminiProvider("test-key", "gemini-test", timeout=5)
+        provider = GeminiProvider("test-key", "gemini-test", timeout=5, **kwargs)
         provider.client = httpx.Client(transport=httpx.MockTransport(record))
-        return provider.generate_json("the prompt", schema)
+        return provider
+
+    def generate(self, handler, schema=VERDICT_SCHEMA):
+        """Call generate_json against a fake API."""
+        return self.provider(handler).generate_json("the prompt", schema)
+
+    def grounded_reply(self, chunks):
+        reply = gemini_reply('{"verdict": "VERIFIED", "confidence": 80, "explanation": "x"}')
+        reply["candidates"][0]["groundingMetadata"] = {"groundingChunks": chunks}
+        return reply
+
+    def test_plain_call_does_not_search(self):
+        self.generate(lambda request: httpx.Response(200, json=gemini_reply("{}")))
+        self.assertNotIn("tools", json.loads(self.requests[0].content))
+
+    def test_grounded_call_searches_and_returns_web_results(self):
+        chunks = [
+            {"web": {"uri": "https://search.example/r/1", "title": "nasa.gov"}},
+            {"web": {"uri": "https://search.example/r/1", "title": "nasa.gov"}},  # repeat
+            {"web": {"uri": "https://search.example/r/2", "title": "Space facts"}},
+            {"web": {"uri": "javascript:alert(1)", "title": "evil"}},
+            {"retrievedContext": {}},
+            "junk",
+        ]
+        provider = self.provider(lambda request: httpx.Response(200, json=self.grounded_reply(chunks)))
+        data, web = provider.generate_grounded_json("the prompt", VERDICT_SCHEMA)
+
+        body = json.loads(self.requests[0].content)
+        self.assertEqual(body["tools"], [{"google_search": {}}])
+        self.assertEqual(body["generationConfig"]["responseMimeType"], "application/json")
+        self.assertEqual(data["verdict"], "VERIFIED")
+        self.assertEqual([(w.url, w.site, w.kind) for w in web], [
+            ("https://search.example/r/1", "nasa.gov", EvidenceKind.WEB),
+            ("https://search.example/r/2", "search.example", EvidenceKind.WEB),
+        ])
+        self.assertTrue(all(w.claim is None for w in web))
+
+    def test_grounded_call_caps_web_results(self):
+        chunks = [{"web": {"uri": f"https://search.example/r/{i}", "title": f"site{i}.org"}} for i in range(9)]
+        provider = self.provider(lambda request: httpx.Response(200, json=self.grounded_reply(chunks)))
+        self.assertEqual(len(provider.generate_grounded_json("p", VERDICT_SCHEMA)[1]), 5)
+
+    def test_grounded_call_without_metadata_has_no_web_results(self):
+        provider = self.provider(lambda request: httpx.Response(200, json=gemini_reply('{"verdict": "VERIFIED"}')))
+        self.assertEqual(provider.generate_grounded_json("p", VERDICT_SCHEMA)[1], [])
+
+    def test_web_search_can_be_turned_off(self):
+        provider = self.provider(lambda request: httpx.Response(200, json=gemini_reply("{}")), web_search=False)
+        self.assertEqual(provider.generate_grounded_json("p", VERDICT_SCHEMA), ({}, []))
+        self.assertNotIn("tools", json.loads(self.requests[0].content))
 
     def test_parses_json_reply(self):
         answer = {"verdict": "DISPUTED", "confidence": 90, "explanation": "Rated false."}

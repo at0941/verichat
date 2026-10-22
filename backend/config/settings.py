@@ -175,6 +175,9 @@ FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=20.0)  # seconds pe
 
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
 GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-flash-latest")
+# Let Gemini search Google when judging (grounding). Published fact-checks still outweigh what it finds.
+# Grounded requests have their own free-tier quota; turn off if the model rejects search with a schema.
+FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=True)
 
 # Google Fact Check Tools API (evidence). Optional: without it, checks run with no evidence.
 FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
