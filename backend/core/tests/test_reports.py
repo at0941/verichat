@@ -103,3 +103,51 @@ class CreateReportTests(APITestCase):
         for fields in bad:
             with self.subTest(fields=fields):
                 self.assertEqual(self.report(self.bob, **fields).status_code, 400)
+
+
+class MyReportsTests(APITestCase):
+    def setUp(self):
+        self.alice = User.objects.create_user("alice", "alice@example.com", "pw")
+        self.bob = User.objects.create_user("bob", "bob@example.com", "pw")
+        community = Community.objects.create(name="science")
+        self.post = Post.objects.create(title="A post", body="Body", author=self.alice, community=community)
+        self.comment = Comment.objects.create(post=self.post, author=self.alice, body="A comment")
+        Report.objects.create(reporter=self.bob, post=self.post, reason="spam")
+
+    def check(self, target_type, target_id, user=None):
+        self.client.force_authenticate(user or self.bob)
+        return self.client.get("/api/reports/mine/", {"targetType": target_type, "targetId": target_id})
+
+    def test_says_whether_this_user_reported_the_item(self):
+        self.assertEqual(self.check("post", self.post.pk).data, {"reported": True})
+        self.assertEqual(self.check("comment", self.comment.pk).data, {"reported": False})
+        self.assertEqual(self.check("post", self.post.pk, user=self.alice).data, {"reported": False})
+
+    def test_type_is_part_of_the_check(self):
+        clash, _ = Comment.objects.get_or_create(
+            pk=self.post.pk, defaults={"post": self.post, "author": self.alice, "body": "Same id"}
+        )
+        self.assertEqual(self.check("comment", clash.pk).data, {"reported": False})
+
+    def test_an_item_that_does_not_exist_is_not_reported(self):
+        res = self.check("post", 99999)
+        self.assertEqual((res.status_code, res.data), (200, {"reported": False}))
+
+    def test_rejects_bad_parameters(self):
+        self.client.force_authenticate(self.bob)
+        cases = [
+            {},
+            {"targetType": "post"},
+            {"targetId": self.post.pk},
+            {"targetType": "user", "targetId": self.post.pk},
+            {"targetType": "post", "targetId": "abc"},
+            {"targetType": "post", "targetId": "0"},
+            {"targetType": "post", "targetId": "-3"},
+        ]
+        for params in cases:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get("/api/reports/mine/", params).status_code, 400)
+
+    def test_signed_out_users_get_401(self):
+        res = self.client.get("/api/reports/mine/", {"targetType": "post", "targetId": self.post.pk})
+        self.assertEqual(res.status_code, 401)

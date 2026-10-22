@@ -64,12 +64,24 @@ class MyReportsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # TODO: read targetType and targetId from request.query_params; 400 if
-        # either is missing or invalid (targetType must be part of the check:
-        # post 3 and comment 3 are different items).
-        # TODO: return {"reported": request.user.reports.filter(post_id=...) or
-        # filter(comment_id=...) .exists()}.
-        raise NotImplementedError
+        params = request.query_params
+        target_type = params.get("targetType")
+        target_id = params.get("targetId")
+
+        if not target_type or not target_id:
+            raise ValidationError({"detail": "Missing parameters: give targetType and targetId."})
+
+        if target_type not in ("post", "comment"):
+            raise ValidationError({"targetType": "Choose 'post' or 'comment'."})
+
+        if not target_id.isdigit() or int(target_id) < 1:
+            raise ValidationError({"targetId": "Give the item's id, e.g. ?targetId=3."})
+
+        # Only this user's reports are searched, so the item itself needn't be looked up:
+        # one that doesn't exist simply hasn't been reported. The type decides the column,
+        # since post 3 and comment 3 are different items.
+        reported = request.user.reports.filter(**{f"{target_type}_id": int(target_id)}).exists()
+        return Response({"reported": reported})
 
 
 class AdminReportListView(APIView):
