@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
-from .models import AuthToken, Community, CommunityMembership, FactCheck, Post, PostVote, User
+from .models import AuthToken, Comment, CommentVote, Community, CommunityMembership, FactCheck, Post, PostVote, User
 
 
 @admin.register(User)
@@ -70,4 +70,23 @@ class PostVoteAdmin(admin.ModelAdmin):
     list_filter = ["value"]
     list_select_related = ["post", "user"]
     autocomplete_fields = ["post", "user"]
+    readonly_fields = ["created_at"]
+
+
+@admin.register(Comment)
+class CommentAdmin(admin.ModelAdmin):
+    list_display = ["id", "post", "author", "parent", "removed", "created_at"]
+    list_filter = ["removed"]
+    search_fields = ["body", "author__username"]
+    list_select_related = ["post", "author"]
+    autocomplete_fields = ["post", "author", "parent"]
+    readonly_fields = ["created_at", "updated_at"]
+
+
+@admin.register(CommentVote)
+class CommentVoteAdmin(admin.ModelAdmin):
+    list_display = ["comment", "user", "value", "created_at"]
+    list_filter = ["value"]
+    list_select_related = ["comment", "user"]
+    autocomplete_fields = ["comment", "user"]
     readonly_fields = ["created_at"]
