@@ -1,13 +1,11 @@
 import json
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 
-from ..types import Evidence, EvidenceKind, FactCheckError, FactCheckUnavailable
+from ..types import FactCheckError, FactCheckUnavailable
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MAX_WEB_SOURCES = 5  # web results kept per check; fact-checks are the main sources
 
 
 class GeminiProvider:
@@ -22,10 +20,9 @@ class GeminiProvider:
 
     name = "gemini"
 
-    def __init__(self, api_key: str, model: str, timeout: float, web_search: bool = True):
+    def __init__(self, api_key: str, model: str, timeout: float):
         self.api_key = api_key
         self.model = model
-        self.web_search = web_search
         self.client = httpx.Client(timeout=timeout)
 
     def generate_json(self, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
@@ -38,33 +35,18 @@ class GeminiProvider:
         Temperature is left at the model's default: Google recommends 1.0 for
         Gemini 3 and warns that lower values can cause looping. The pipeline
         validates every reply, so the small run-to-run variation is harmless.
+
+        Gemini's own Google Search grounding isn't used: on the free tier it's
+        only offered on the Gemini 2.5 models, which new API keys can no longer
+        use. Web evidence comes from web_search.py instead.
         """
-        result, _ = self._generate(prompt, schema, search=False)
-        return result
-
-    def generate_grounded_json(self, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], list[Evidence]]:
-        """Like generate_json, with Google Search grounding: the model searches before answering.
-
-        The web results come from the response's groundingMetadata, not the
-        model's text. With web_search off this is plain generate_json and [].
-        Grounded requests count against a separate free-tier quota.
-        """
-        if not self.web_search:
-            return self.generate_json(prompt, schema), []
-        result, candidate = self._generate(prompt, schema, search=True)
-        return result, _web_sources(candidate)
-
-    def _generate(self, prompt: str, schema: dict[str, Any], search: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-        """One generateContent call; returns the parsed JSON and the candidate it came from."""
-        body: dict[str, Any] = {
+        body = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
                 "responseSchema": _to_gemini_schema(schema),
             },
         }
-        if search:
-            body["tools"] = [{"google_search": {}}]
         # The key goes in a header, not the URL, so it never ends up in logs
         headers = {"x-goog-api-key": self.api_key}
 
@@ -87,37 +69,8 @@ class GeminiProvider:
         return _parse_reply(response)
 
 
-def _web_sources(candidate: dict[str, Any]) -> list[Evidence]:
-    """WEB Evidence for each page in groundingMetadata.groundingChunks, deduplicated and capped.
-
-    Each chunk is {"web": {"uri": ..., "title": ...}}; the uri is usually a
-    Google redirect to the page and the title its site name. Malformed chunks
-    are skipped rather than failing a check that otherwise succeeded.
-    """
-    metadata = candidate.get("groundingMetadata")
-    chunks = metadata.get("groundingChunks") if isinstance(metadata, dict) else None
-    sources: list[Evidence] = []
-    seen = set()
-    for chunk in chunks if isinstance(chunks, list) else []:
-        web = chunk.get("web") if isinstance(chunk, dict) else None
-        if not isinstance(web, dict):
-            continue
-        url = web.get("uri").strip() if isinstance(web.get("uri"), str) else ""
-        if not url.startswith(("https://", "http://")) or url in seen:
-            continue
-        seen.add(url)
-        title = web.get("title").strip() if isinstance(web.get("title"), str) else ""
-        site = title if "." in title and " " not in title else urlsplit(url).hostname or ""
-        sources.append(
-            Evidence(claim=None, source=title or site, url=url, summary=title, site=site, kind=EvidenceKind.WEB)
-        )
-        if len(sources) == MAX_WEB_SOURCES:
-            break
-    return sources
-
-
-def _parse_reply(response: httpx.Response) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Pull the JSON object out of candidates[0].content.parts; returns it and that candidate."""
+def _parse_reply(response: httpx.Response) -> dict[str, Any]:
+    """Pull the JSON object out of candidates[0].content.parts."""
     try:
         data = response.json()
     except ValueError:
@@ -144,7 +97,7 @@ def _parse_reply(response: httpx.Response) -> tuple[dict[str, Any], dict[str, An
         raise FactCheckError(f"Gemini's answer was not valid JSON (finishReason {candidate.get('finishReason')})") from None
     if not isinstance(result, dict):
         raise FactCheckError("Gemini's answer was not a JSON object")
-    return result, candidate
+    return result
 
 
 def _to_gemini_schema(schema: Any) -> Any:

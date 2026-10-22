@@ -1,21 +1,26 @@
 """The fact-check pipeline (FR-15, FR-16): extract claims -> gather evidence -> judge.
 
-Evidence comes in two tiers. Published fact-checks (Fact Check Tools API) are
-looked up first and outweigh everything else; the model then always searches
-the web as well while judging (Google Search grounding), to cover claims no
+Evidence comes in two tiers, both searched for every claim. Published
+fact-checks (Fact Check Tools API) outweigh everything else; web search
+results (Tavily, or Wikipedia without a Tavily key) cover the claims no
 fact-checker has reviewed.
 
 Each step is a separate function so it can be tested on its own with the
 MockProvider or a fake. Only run_fact_check() is called from outside.
 """
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
 from .evidence import search_fact_checks
-from .prompts import CLAIMS_PROMPT, CLAIMS_SCHEMA, MAX_CLAIMS, NO_FACT_CHECKS, VERDICT_PROMPT, VERDICT_SCHEMA
+from .prompts import CLAIMS_PROMPT, CLAIMS_SCHEMA, MAX_CLAIMS, NONE_FOUND, VERDICT_PROMPT, VERDICT_SCHEMA
 from .providers import LLMProvider, get_provider
 from .types import Claim, Evidence, FactCheckError, FactCheckOutcome, Verdict
+from .web_search import search_web
+
+# Tags of VERDICT_PROMPT's data blocks; stripped from the text that goes inside them
+VERDICT_TAGS = ("claims", "evidence", "web_results")
 
 MAX_EXPLANATION_LENGTH = 600  # a few sentences; longer replies are cut, not rejected
 MAX_CLAIM_LENGTH = 300  # claims become search queries; anything longer is the model misbehaving
@@ -32,7 +37,8 @@ def run_fact_check(title: str, body: str, provider: LLMProvider | None = None) -
         return FactCheckOutcome.unverifiable("No checkable factual claims were found in this post.")
 
     evidence = gather_evidence(claims)
-    return judge(provider, claims, evidence)
+    web_results = gather_web_results(claims)
+    return judge(provider, claims, evidence, web_results)
 
 
 def extract_claims(provider: LLMProvider, title: str, body: str) -> list[Claim]:
@@ -73,46 +79,63 @@ def gather_evidence(claims: list[Claim]) -> list[Evidence]:
     FactCheckUnavailable from any lookup is deliberately not caught: the whole
     job is retried later rather than saved as DONE with only part of the evidence.
     """
-    evidence = []
+    return _search_each(claims, search_fact_checks)
+
+
+def gather_web_results(claims: list[Claim]) -> list[Evidence]:
+    """Search the web for every claim, one list with each page once. Same retry rule as gather_evidence."""
+    return _search_each(claims, search_web)
+
+
+def _search_each(claims: list[Claim], search: Callable[[Claim], list[Evidence]]) -> list[Evidence]:
+    found = []
     seen_urls = set()
     for claim in claims:
-        for item in search_fact_checks(claim):
-            # The same article often matches several claims; keep its first match
+        for item in search(claim):
+            # The same page often matches several claims; keep its first match
             if not item.url or item.url in seen_urls:
                 continue
             seen_urls.add(item.url)
-            evidence.append(item)
-    return evidence
+            found.append(item)
+    return found
 
 
-def judge(provider: LLMProvider, claims: list[Claim], evidence: list[Evidence]) -> FactCheckOutcome:
-    """Ask the model for a verdict on the claims, given the published fact-checks and its own web search.
+def judge(
+    provider: LLMProvider, claims: list[Claim], evidence: list[Evidence], web_results: list[Evidence] = ()
+) -> FactCheckOutcome:
+    """Ask the model for a verdict on the claims, given the published fact-checks and web results.
 
-    The model is always called, even with no fact-checks, so it can search.
-    Two rules then keep fact-checks weighted above web results whatever the
-    model says:
-      - with no fact-checks and no web results either, the answer is
-        UNVERIFIABLE, since the model could only have judged from memory
+    Two rules keep fact-checks weighted above web results whatever the model says:
+      - with nothing from either tier the answer is UNVERIFIABLE without
+        calling the model: it saves quota, and the model would otherwise be
+        judging from memory
       - with web results but no fact-checks, confidence is capped at
         WEB_ONLY_MAX_CONFIDENCE
     """
+    if not evidence and not web_results:
+        return FactCheckOutcome.unverifiable(
+            "No published fact-checks or other sources were found for the claims in this post.", claims
+        )
+
     claim_numbers = {claim: number for number, claim in enumerate(claims, start=1)}
     claim_lines = [f"{number}. {_prompt_text(claim.text)}" for claim, number in claim_numbers.items()]
     evidence_lines = [
         f"{number}. {_describe_evidence(item, claim_numbers.get(item.claim))}"
         for number, item in enumerate(evidence, start=1)
     ]
+    web_lines = [
+        f"{number}. {_describe_web_result(item, claim_numbers.get(item.claim))}"
+        for number, item in enumerate(web_results, start=1)
+    ]
 
     prompt = VERDICT_PROMPT.format(
-        claims="\n".join(claim_lines), evidence="\n".join(evidence_lines) or NO_FACT_CHECKS
+        claims="\n".join(claim_lines),
+        evidence="\n".join(evidence_lines) or NONE_FOUND,
+        web_results="\n".join(web_lines) or NONE_FOUND,
     )
-    data, web_sources = provider.generate_grounded_json(prompt, VERDICT_SCHEMA)
-    outcome = parse_outcome(data, claims, evidence, web_sources)
+    data = provider.generate_json(prompt, VERDICT_SCHEMA)
+    outcome = parse_outcome(data, claims, evidence, web_results)
 
-    if not evidence and not web_sources:
-        return FactCheckOutcome.unverifiable(
-            "No published fact-checks or other reliable sources were found for the claims in this post.", claims
-        )
     if not evidence and outcome.confidence > WEB_ONLY_MAX_CONFIDENCE:
         outcome = replace(outcome, confidence=WEB_ONLY_MAX_CONFIDENCE)
     return outcome
@@ -136,22 +159,35 @@ def _describe_evidence(item: Evidence, claim_number: int | None) -> str:
     return f"{line}: {_prompt_text(item.summary)}"
 
 
+def _describe_web_result(item: Evidence, claim_number: int | None) -> str:
+    """One web result line, e.g. '(claim 2) Wikipedia: Sydney Opera House: The Sydney Opera House is ...'.
+
+    URLs are left out, as for fact-checks.
+    """
+    source = _prompt_text(item.source)
+    line = f"(claim {claim_number}) {source}" if claim_number else source
+    line += f": {_prompt_text(item.summary)}"
+    if item.excerpt:
+        line += f": {_prompt_text(item.excerpt)}"
+    return line
+
+
 def _prompt_text(text: str) -> str:
     """Make claim/evidence text safe for one line of VERDICT_PROMPT.
 
     Strips the prompt's own tags so the text can't close its data block, and
     collapses newlines so it can't start a fake line of the numbered list.
     """
-    return " ".join(_strip_tags(text, "claims", "evidence").split())
+    return " ".join(_strip_tags(text, *VERDICT_TAGS).split())
 
 
 def parse_outcome(
-    data: dict[str, Any], claims: list[Claim], evidence: list[Evidence], web_sources: list[Evidence] = ()
+    data: dict[str, Any], claims: list[Claim], evidence: list[Evidence], web_results: list[Evidence] = ()
 ) -> FactCheckOutcome:
     """Turn the model's verdict JSON into a FactCheckOutcome.
 
-    Sources are the published fact-checks first, then the web results the
-    model was grounded on, both straight from API data.
+    Sources are the published fact-checks first, then the web results, both
+    straight from API data.
 
     VERDICT_SCHEMA should already guarantee the shape, but never trust it
     blindly: a prompt injection that got through can only change these three
@@ -177,7 +213,7 @@ def parse_outcome(
 
     # Sources only ever come from API data; URLs in the model's reply are never used
     fact_check_urls = {item.url for item in evidence}
-    web = [item for item in web_sources if item.url not in fact_check_urls]
+    web = [item for item in web_results if item.url not in fact_check_urls]
     return FactCheckOutcome(verdict, confidence, explanation, sources=[*evidence, *web], claims=list(claims))
 
 

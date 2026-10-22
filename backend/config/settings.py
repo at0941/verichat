@@ -171,13 +171,17 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # "mock" (offline, default) or "gemini" (Google AI Studio). The free tier is rate limited.
 FACT_CHECK_PROVIDER = env("FACT_CHECK_PROVIDER", default="mock")
-FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=20.0)  # seconds per request
+# Seconds per request. Generous because checks run in the background worker, and the latest Gemini
+# Flash has taken 60-80 seconds per call (Flash-Lite answers the same request in a few seconds).
+FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=120.0)
 
 GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
 GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-flash-latest")
-# Let Gemini search Google when judging (grounding). Published fact-checks still outweigh what it finds.
-# Grounded requests have their own free-tier quota; turn off if the model rejects search with a schema.
-FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=True)
 
 # Google Fact Check Tools API (evidence). Optional: without it, checks run with no evidence.
 FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
+
+# Web search, the second evidence tier (published fact-checks still outweigh it). Tavily when
+# TAVILY_API_KEY is set (free plan: about 1,000 searches a month), otherwise Wikipedia (no key).
+FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=True)
+TAVILY_API_KEY = env("TAVILY_API_KEY", default="")

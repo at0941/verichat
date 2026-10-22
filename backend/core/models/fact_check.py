@@ -46,9 +46,9 @@ class FactCheck(models.Model):
     explanation = models.TextField(blank=True)
     claims = models.JSONField(default=list, blank=True)  # ["claim text", ...]
     # Copied from API data, never from the model's reply: published fact-checks
-    # (Fact Check Tools API) first, then web results from Gemini's search grounding.
-    # [{"source", "site", "url", "summary", "rating", "reviewDate", "claim", "kind"}, ...]
-    # kind is "FACT_CHECK" or "WEB"; web results have no rating, reviewDate or claim.
+    # (Fact Check Tools API) first, then web search results (Tavily or Wikipedia).
+    # [{"source", "site", "url", "summary", "rating", "reviewDate", "claim", "kind", "excerpt"}, ...]
+    # kind is "FACT_CHECK" or "WEB"; only fact-checks have rating and reviewDate, only web results excerpt.
     sources = models.JSONField(default=list, blank=True)
     checked_at = models.DateTimeField(null=True, blank=True)
 

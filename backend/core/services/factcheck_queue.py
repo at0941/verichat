@@ -148,8 +148,9 @@ def save_outcome(job: FactCheck, outcome: FactCheckOutcome) -> None:
             "summary": item.summary,
             "rating": item.rating,
             "reviewDate": item.review_date,
-            "claim": item.claim.text if item.claim else "",  # web results aren't tied to one claim
+            "claim": item.claim.text,
             "kind": item.kind.value,  # FACT_CHECK or WEB; fact-checks come first
+            "excerpt": item.excerpt,  # web results only: the page text the model read
         }
         for item in outcome.sources
     ]

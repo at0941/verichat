@@ -16,9 +16,7 @@ def get_provider() -> LLMProvider:
     if name == "mock":
         return MockProvider()
     if name == "gemini":
-        return GeminiProvider(
-            _require("GEMINI_API_KEY"), settings.GEMINI_MODEL, timeout, web_search=settings.FACT_CHECK_WEB_SEARCH
-        )
+        return GeminiProvider(_require("GEMINI_API_KEY"), settings.GEMINI_MODEL, timeout)
     raise FactCheckError(f"Unknown FACT_CHECK_PROVIDER {name!r}; expected mock or gemini.")
 
 

@@ -1,8 +1,6 @@
 import hashlib
 from typing import Any
 
-from ..types import Evidence
-
 
 class MockProvider:
     """Offline, deterministic stand-in for a real model.
@@ -30,7 +28,3 @@ class MockProvider:
             }
 
         return {}
-
-    def generate_grounded_json(self, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], list[Evidence]]:
-        # No web search offline: inventing pages would put fake links in front of users
-        return self.generate_json(prompt, schema), []
