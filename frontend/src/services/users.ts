@@ -6,6 +6,7 @@
  */
 
 import type { ApiResult, ApiUser, User } from "../types";
+import type { AvatarCrop } from "../components/AvatarCropper";
 import { apiFetch } from "./http";
 
 // Shown when a user hasn't picked an avatar colour yet.
@@ -50,9 +51,15 @@ export async function updateProfile(changes: ProfileUpdate): Promise<ApiResult<U
   return mapUser(await apiFetch<ApiUser>("/api/auth/me/", { method: "PATCH", json }));
 }
 
-export async function uploadProfilePicture(file: File): Promise<ApiResult<User>> {
+/** Upload a new profile picture, framed by `crop` (see AvatarCropper); without one the server centres it. */
+export async function uploadProfilePicture(file: File, crop?: AvatarCrop): Promise<ApiResult<User>> {
   const form = new FormData();
   form.append("image", file);
+  if (crop) {
+    form.append("cropX", String(crop.cropX));
+    form.append("cropY", String(crop.cropY));
+    form.append("zoom", String(crop.zoom));
+  }
   return mapUser(await apiFetch<ApiUser>("/api/auth/me/picture/", { method: "PUT", form }));
 }
 

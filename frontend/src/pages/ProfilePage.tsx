@@ -7,6 +7,12 @@ import {
   uploadProfilePicture,
   type ProfileUpdate,
 } from "../services/users";
+import AvatarCropper, {
+  DEFAULT_CROP,
+  croppedBackground,
+  type AvatarCrop,
+  type ImageSize,
+} from "../components/AvatarCropper";
 import PostCard from "../components/PostCard";
 import type { ApiError, User, Post, Page } from "../types";
 
@@ -44,6 +50,9 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   // avatarImage is only the preview URL; avatarFile is what actually gets uploaded.
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  // How the new picture is framed, and its real size so the small previews can show that framing
+  const [avatarCrop, setAvatarCrop] = useState<AvatarCrop>(DEFAULT_CROP);
+  const [avatarSize, setAvatarSize] = useState<ImageSize | null>(null);
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +93,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     setPreviewUrl(null);
     setAvatarImage(u.avatarImage ?? "");
     setAvatarFile(null);
+    setAvatarCrop(DEFAULT_CROP);
+    setAvatarSize(null);
     setRemoveAvatar(false);
     setError(null);
     setFieldErrors({});
@@ -120,7 +131,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     }
 
     if (avatarFile) {
-      const result = await uploadProfilePicture(avatarFile);
+      const result = await uploadProfilePicture(avatarFile, avatarCrop);
       if (result.error) return showError(result.error);
 
       latest = result.data;
@@ -158,14 +169,24 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     setPreviewUrl(url);
     setAvatarImage(url);
     setAvatarFile(file);
+    setAvatarCrop(DEFAULT_CROP);
+    setAvatarSize(null);
     setRemoveAvatar(false);
     setFieldErrors(({ image: _discarded, ...rest }) => rest);
+  }
+
+  /** Background styles for a `box`-pixel preview: the new picture as framed, else the saved one. */
+  function avatarPreview(box: number): React.CSSProperties {
+    if (!avatarImage) return {};
+    if (avatarFile && avatarSize) return croppedBackground(avatarImage, box, avatarSize, avatarCrop);
+    return { backgroundImage: `url(${avatarImage})`, backgroundSize: "cover", backgroundPosition: "center" };
   }
 
   function handleRemoveAvatar() {
     setPreviewUrl(null);
     setAvatarImage("");
     setAvatarFile(null);
+    setAvatarSize(null);
     setRemoveAvatar(true);
   }
 
@@ -219,14 +240,15 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
         />
 
         <div style={{ padding: "0 20px 20px" }}>
-          {/* Avatar */}
-          <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: "-28px", marginBottom: "14px" }}>
+          {/* Avatar. Positioned, like the banner it overlaps: otherwise the banner paints over its top half */}
+          <div style={{ position: "relative", display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: "-28px", marginBottom: "14px" }}>
             <div
               style={{
                 width: "56px",
                 height: "56px",
                 borderRadius: "50%",
-                background: showImage ? undefined : profile.avatarColor,
+                // backgroundColor, not `background`: changing the shorthand resets background-image
+                backgroundColor: profile.avatarColor,
                 backgroundImage: showImage ? `url(${profile.avatarImage})` : undefined,
                 backgroundSize: "cover",
                 backgroundPosition: "center",
@@ -381,10 +403,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                       width: "48px",
                       height: "48px",
                       borderRadius: "50%",
-                      background: avatarImage ? undefined : avatarColor,
-                      backgroundImage: avatarImage ? `url(${avatarImage})` : undefined,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
+                      backgroundColor: avatarColor,
+                      ...avatarPreview(48),
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -427,6 +447,20 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                   )}
                 </div>
                 {fieldErrors.image && <p style={fieldErrorStyle}>{fieldErrors.image}</p>}
+
+                {avatarFile && (
+                  <div style={{ marginTop: "12px" }}>
+                    <p style={{ fontSize: "11px", color: "#6b6b78", margin: "0 0 8px" }}>
+                      Drag to position your picture and use the slider to zoom.
+                    </p>
+                    <AvatarCropper
+                      src={avatarImage}
+                      crop={avatarCrop}
+                      onChange={setAvatarCrop}
+                      onImageSize={setAvatarSize}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Preview */}
@@ -446,10 +480,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     width: "40px",
                     height: "40px",
                     borderRadius: "50%",
-                    background: avatarImage ? undefined : avatarColor,
-                    backgroundImage: avatarImage ? `url(${avatarImage})` : undefined,
-                    backgroundSize: "cover",
-                    backgroundPosition: "center",
+                    backgroundColor: avatarColor,
+                    ...avatarPreview(40),
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
