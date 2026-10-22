@@ -144,3 +144,12 @@ html, body, #root {
 .transition-base {
   transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
+
+/* Comment threads: the line beside a comment's replies lights up to show it folds them */
+.comment-thread-line > span {
+  transition: background-color 150ms ease;
+}
+.comment-thread-line:hover > span,
+.comment-thread-line:focus-visible > span {
+  background-color: #f59e0b !important;
+}

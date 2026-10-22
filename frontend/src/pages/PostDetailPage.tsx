@@ -28,6 +28,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   const [submitting, setSubmitting] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
   const [commentError, setCommentError] = useState<string | null>(null);
+  const narrow = useMediaQuery(NARROW_SCREEN);
   const [communities, setCommunities] = useState<Community[]>([]);
 
   useEffect(() => {
@@ -132,8 +133,21 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
     );
   }
 
-  const topLevelComments = comments.filter((c) => !c.parentId);
-  const getReplies = (id: string) => comments.filter((c) => c.parentId === id);
+  const thread = buildThread(comments);
+  const commentActions: CommentActions = {
+    user,
+    onAuthRequired,
+    onVote: handleCommentVote,
+    replyTo,
+    setReplyTo,
+    onReply: async (body, parentId) => {
+      if (!user) { onAuthRequired(); return false; }
+      return postComment(body, parentId);
+    },
+    onRemove: handleRemoveComment,
+    onAdminRestore: handleRestoreComment,
+    maxIndentDepth: narrow ? MAX_INDENT_DEPTH_NARROW : MAX_INDENT_DEPTH,
+  };
   const community = communities.find((c) => c.id === post.communityId);
 
   return (
@@ -268,23 +282,14 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
       </div>
 
       {/* Comments list */}
-      <div style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "2px" }}>
-        {topLevelComments.map((comment) => (
-          <CommentThread
+      <div style={{ marginTop: "8px", display: "flex", flexDirection: "column" }}>
+        {(thread.get(null) ?? []).map((comment) => (
+          <CommentNode
             key={comment.id}
             comment={comment}
-            replies={getReplies(comment.id)}
-            onVote={handleCommentVote}
-            user={user}
-            onAuthRequired={onAuthRequired}
-            replyTo={replyTo}
-            setReplyTo={setReplyTo}
-            onReply={async (body, parentId) => {
-              if (!user) { onAuthRequired(); return false; }
-              return postComment(body, parentId);
-            }}
-            onRemove={handleRemoveComment}
-            onAdminRestore={handleRestoreComment}
+            depth={0}
+            thread={thread}
+            actions={commentActions}
           />
         ))}
       </div>
@@ -292,23 +297,56 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   );
 }
 
-function CommentThread({
-  comment,
-  replies,
-  onVote,
-  user,
-  onAuthRequired,
-  replyTo,
-  setReplyTo,
-  onReply,
-  onRemove,
-  onAdminRestore,
-}: {
-  comment: Comment;
-  replies: Comment[];
-  onVote: (id: string, vote: 1 | -1 | 0) => void;
+/** Replies indent up to this depth; deeper ones line up with it and say who they answer. */
+const MAX_INDENT_DEPTH = 4;
+/** On phones each level of indent costs more of the width, so stop sooner. */
+const MAX_INDENT_DEPTH_NARROW = 2;
+const NARROW_SCREEN = "(max-width: 640px)";
+
+/** Whether `query` matches, kept up to date as the window resizes. */
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener("change", update);
+    return () => list.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+const AVATAR_COLORS = ["#f59e0b", "#8b5cf6", "#10b981", "#3b82f6", "#ec4899", "#14b8a6"];
+
+/** The same user always gets the same avatar colour. */
+function avatarColor(username: string): string {
+  let hash = 0;
+  for (const ch of username) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
+  return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+}
+
+/** Comments grouped by parent id (null = top level), each group oldest first. */
+type Thread = Map<string | null, Comment[]>;
+
+function buildThread(comments: Comment[]): Thread {
+  const ids = new Set(comments.map((c) => c.id));
+  const thread: Thread = new Map();
+  for (const comment of comments) {
+    // A reply whose parent isn't in the list still shows, at the top level
+    const parent = comment.parentId && ids.has(comment.parentId) ? comment.parentId : null;
+    thread.set(parent, [...(thread.get(parent) ?? []), comment]);
+  }
+  return thread;
+}
+
+function countReplies(thread: Thread, id: string): number {
+  return (thread.get(id) ?? []).reduce((total, reply) => total + 1 + countReplies(thread, reply.id), 0);
+}
+
+interface CommentActions {
   user: { id: string; username: string; isAdmin?: boolean } | null;
   onAuthRequired: () => void;
+  onVote: (id: string, vote: 1 | -1 | 0) => void;
   replyTo: string | null;
   setReplyTo: (id: string | null) => void;
   /** Resolves to whether the reply went through. */
@@ -316,11 +354,37 @@ function CommentThread({
   /** Remove a comment: its author (FR-09) or an admin (FR-14). */
   onRemove: (id: string) => Promise<void>;
   onAdminRestore: (id: string) => Promise<void>;
+  maxIndentDepth: number;
+}
+
+/** One comment with its actions, and its replies beneath it, at any depth. */
+function CommentNode({
+  comment,
+  depth,
+  thread,
+  actions,
+  replyingTo,
+}: {
+  comment: Comment;
+  depth: number;
+  thread: Thread;
+  actions: CommentActions;
+  /** Set when this reply is too deep to indent, so readers can still tell who it answers. */
+  replyingTo?: string;
 }) {
+  const { user, onAuthRequired, onVote, replyTo, setReplyTo, onReply, onRemove, onAdminRestore, maxIndentDepth } = actions;
   const [replyBody, setReplyBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [moderating, setModerating] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  const replies = thread.get(comment.id) ?? [];
+  const isAuthor = !!user && user.id === comment.authorId;
+  const canRemove = isAuthor || !!user?.isAdmin;
+  const isTopLevel = depth === 0;
+  const indentReplies = depth < maxIndentDepth;
+  const avatarSize = isTopLevel ? 24 : 20;
 
   async function handleReply(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -330,36 +394,76 @@ function CommentThread({
     setSubmitting(false);
   }
 
-  const isAuthor = !!user && user.id === comment.authorId;
-  const canRemove = isAuthor || !!user?.isAdmin;
+  const replyNodes = replies.map((reply) => (
+    <CommentNode
+      key={reply.id}
+      comment={reply}
+      depth={depth + 1}
+      thread={thread}
+      actions={actions}
+      replyingTo={indentReplies ? undefined : comment.authorUsername}
+    />
+  ));
 
   return (
-    <div style={{ padding: "12px 0", borderBottom: "1px solid var(--border)" }}>
+    <div
+      style={{
+        padding: isTopLevel ? "12px 0" : "8px 0 0",
+        borderBottom: isTopLevel ? "1px solid var(--border)" : "none",
+      }}
+    >
       <div style={{ display: "flex", gap: "10px" }}>
-        {/* Avatar */}
-        <div
-          style={{
-            width: "24px",
-            height: "24px",
-            borderRadius: "50%",
-            background: "#f59e0b",
-            flexShrink: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: "10px",
-            fontWeight: 700,
-            color: "#0d0d0f",
-          }}
-        >
-          {comment.authorUsername[0].toUpperCase()}
+        {/* Avatar, with the thread line running down from it; clicking the line folds the replies */}
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", flexShrink: 0, width: `${avatarSize}px` }}>
+          <div
+            style={{
+              width: `${avatarSize}px`,
+              height: `${avatarSize}px`,
+              borderRadius: "50%",
+              background: comment.removed ? "var(--muted)" : avatarColor(comment.authorUsername),
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: isTopLevel ? "10px" : "9px",
+              fontWeight: 700,
+              color: "#0d0d0f",
+            }}
+          >
+            {comment.authorUsername[0].toUpperCase()}
+          </div>
+          {replies.length > 0 && !collapsed && indentReplies && (
+            <button
+              onClick={() => setCollapsed(true)}
+              aria-label={`Collapse replies to u/${comment.authorUsername}`}
+              title="Collapse replies"
+              className="comment-thread-line"
+              style={{
+                flex: 1,
+                width: "12px",
+                marginTop: "4px",
+                background: "none",
+                border: "none",
+                padding: 0,
+                cursor: "pointer",
+                display: "flex",
+                justifyContent: "center",
+              }}
+            >
+              <span style={{ width: "2px", height: "100%", borderRadius: "1px", background: "var(--border)" }} />
+            </button>
+          )}
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
-            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--foreground)" }}>
+            <span style={{ fontSize: isTopLevel ? "12px" : "11px", fontWeight: 600, color: "var(--foreground)" }}>
               u/{comment.authorUsername}
             </span>
+            {replyingTo && (
+              <span style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+                ↳ u/{replyingTo}
+              </span>
+            )}
             <span style={{ fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
               {getTimeAgo(comment.createdAt)}
             </span>
@@ -370,65 +474,50 @@ function CommentThread({
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
               </svg>
-              [ removed by moderator ]
+              [ removed ]
             </p>
           ) : (
-            <p style={{ fontSize: "13px", color: "#c0c0cc", lineHeight: 1.6, margin: 0 }}>
+            <p style={{ fontSize: "13px", color: "#c0c0cc", lineHeight: 1.6, margin: 0, overflowWrap: "anywhere" }}>
               {unescapeHtml(comment.body)}
             </p>
           )}
 
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "6px" }}>
-            <VoteButtons
-              upvotes={comment.upvotes}
-              downvotes={comment.downvotes}
-              userVote={comment.userVote}
-              onVote={(v) => onVote(comment.id, v)}
-              vertical={false}
-              requiresAuth={!user}
-              onAuthRequired={onAuthRequired}
-            />
-            <button
-              onClick={() => setReplyTo(replyTo === comment.id ? null : comment.id)}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                fontSize: "11px",
-                color: "#6b6b78",
-                fontFamily: "JetBrains Mono, monospace",
-                padding: "3px 6px",
-                borderRadius: "4px",
-                transition: "color 150ms ease",
-              }}
-            >
-              reply
-            </button>
-            <button
-              onClick={() => setReporting(true)}
-              style={{
-                background: "none",
-                border: "none",
-                cursor: "pointer",
-                fontSize: "11px",
-                color: "#4a4a52",
-                fontFamily: "JetBrains Mono, monospace",
-                padding: "3px 6px",
-                borderRadius: "4px",
-                transition: "color 150ms ease",
-                display: "flex",
-                alignItems: "center",
-                gap: "4px",
-              }}
-              onMouseEnter={(e) => (e.currentTarget.style.color = "#ef4444")}
-              onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
-            >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-                <line x1="4" y1="22" x2="4" y2="15" />
-              </svg>
-              report
-            </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "4px", marginTop: "6px", flexWrap: "wrap" }}>
+            {/* Removed comments can't be voted on or replied to; the server refuses both */}
+            {!comment.removed && (
+              <>
+                <VoteButtons
+                  upvotes={comment.upvotes}
+                  downvotes={comment.downvotes}
+                  userVote={comment.userVote}
+                  onVote={(v) => onVote(comment.id, v)}
+                  vertical={false}
+                  requiresAuth={!user}
+                  onAuthRequired={onAuthRequired}
+                />
+                <button
+                  onClick={() => {
+                    if (!user) return onAuthRequired();
+                    setReplyTo(replyTo === comment.id ? null : comment.id);
+                  }}
+                  style={commentActionBtn("#6b6b78")}
+                >
+                  reply
+                </button>
+                <button
+                  onClick={() => setReporting(true)}
+                  style={commentActionBtn("#4a4a52")}
+                  onMouseEnter={(e) => (e.currentTarget.style.color = "#ef4444")}
+                  onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                    <line x1="4" y1="22" x2="4" y2="15" />
+                  </svg>
+                  report
+                </button>
+              </>
+            )}
 
             {canRemove && !comment.removed && (
               <button
@@ -439,20 +528,7 @@ function CommentThread({
                   setModerating(false);
                 }}
                 disabled={moderating}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: moderating ? "not-allowed" : "pointer",
-                  fontSize: "11px",
-                  color: "#4a4a52",
-                  fontFamily: "JetBrains Mono, monospace",
-                  padding: "3px 6px",
-                  borderRadius: "4px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "4px",
-                  transition: "color 150ms ease",
-                }}
+                style={{ ...commentActionBtn("#4a4a52"), cursor: moderating ? "not-allowed" : "pointer" }}
                 onMouseEnter={(e) => { if (!moderating) e.currentTarget.style.color = "#ef4444"; }}
                 onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
                 title={isAuthor ? "Delete your comment" : "Admin: remove comment"}
@@ -476,20 +552,16 @@ function CommentThread({
                   setModerating(false);
                 }}
                 disabled={moderating}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: moderating ? "not-allowed" : "pointer",
-                  fontSize: "11px",
-                  color: "#10b981",
-                  fontFamily: "JetBrains Mono, monospace",
-                  padding: "3px 6px",
-                  borderRadius: "4px",
-                  transition: "color 150ms ease",
-                }}
+                style={{ ...commentActionBtn("#10b981"), cursor: moderating ? "not-allowed" : "pointer" }}
                 title="Admin: restore comment"
               >
                 {moderating ? "…" : "restore"}
+              </button>
+            )}
+
+            {collapsed && (
+              <button onClick={() => setCollapsed(false)} style={commentActionBtn("#f59e0b")}>
+                + {countReplies(thread, comment.id)} {countReplies(thread, comment.id) === 1 ? "reply" : "replies"}
               </button>
             )}
           </div>
@@ -512,6 +584,7 @@ function CommentThread({
                 maxLength={COMMENT_MAX_LENGTH}
                 placeholder={`Reply to u/${comment.authorUsername}…`}
                 rows={2}
+                autoFocus
                 style={{
                   width: "100%",
                   background: "var(--secondary)",
@@ -528,64 +601,39 @@ function CommentThread({
               />
               <div style={{ display: "flex", gap: "6px", marginTop: "4px", justifyContent: "flex-end" }}>
                 <button type="button" onClick={() => setReplyTo(null)} style={ghostSmBtn}>Cancel</button>
-                <button type="submit" disabled={submitting} style={primarySmBtn}>
+                <button type="submit" disabled={submitting || !replyBody.trim()} style={primarySmBtn}>
                   {submitting ? "Posting…" : "Reply"}
                 </button>
               </div>
             </form>
           )}
 
-          {/* Nested replies */}
-          {replies.length > 0 && (
-            <div
-              style={{
-                marginTop: "8px",
-                paddingLeft: "12px",
-                borderLeft: "2px solid var(--border)",
-              }}
-            >
-              {replies.map((reply) => (
-                <div key={reply.id} style={{ padding: "8px 0" }}>
-                  <div style={{ display: "flex", gap: "8px" }}>
-                    <div
-                      style={{
-                        width: "20px",
-                        height: "20px",
-                        borderRadius: "50%",
-                        background: "#8b5cf6",
-                        flexShrink: 0,
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: "9px",
-                        fontWeight: 700,
-                        color: "#fff",
-                      }}
-                    >
-                      {reply.authorUsername[0].toUpperCase()}
-                    </div>
-                    <div>
-                      <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "3px" }}>
-                        <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--foreground)" }}>
-                          u/{reply.authorUsername}
-                        </span>
-                        <span style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
-                          {getTimeAgo(reply.createdAt)}
-                        </span>
-                      </div>
-                      <p style={{ fontSize: "12px", color: "#c0c0cc", lineHeight: 1.6, margin: 0 }}>
-                        {unescapeHtml(reply.body)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          {/* Replies nest inside this column, beside the thread line */}
+          {!collapsed && indentReplies && replyNodes}
         </div>
       </div>
+
+      {/* Too deep to indent further: replies continue at this level, tagged with who they answer */}
+      {!collapsed && !indentReplies && replyNodes}
     </div>
   );
+}
+
+function commentActionBtn(color: string): React.CSSProperties {
+  return {
+    background: "none",
+    border: "none",
+    cursor: "pointer",
+    fontSize: "11px",
+    color,
+    fontFamily: "JetBrains Mono, monospace",
+    padding: "3px 6px",
+    borderRadius: "4px",
+    transition: "color 150ms ease",
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+  };
 }
 
 function getTimeAgo(iso: string): string {
