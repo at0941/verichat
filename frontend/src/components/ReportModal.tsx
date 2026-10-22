@@ -1,5 +1,5 @@
 import { useState, useEffect, type SubmitEvent, type CSSProperties } from "react";
-import { submitReport, hasReported, type ReportReason } from "../services/reports";
+import { REPORT_DETAIL_MAX_LENGTH, hasReported, submitReport, type ReportReason } from "../services/reports";
 import { useAuth } from "../context/AuthContext";
 
 function useWindowWidth() {
@@ -70,6 +70,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
   const [reason, setReason] = useState<ReportReason | "">("");
   const [detail, setDetail] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("form");
   const [mounted, setMounted] = useState(false);
   const windowWidth = useWindowWidth();
@@ -80,26 +81,43 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
     requestAnimationFrame(() => setMounted(true));
   }, []);
 
-  // Check if already reported and close on Escape
+  // Skip straight to "already reported" if the server says so
   useEffect(() => {
-    if (user && hasReported(targetId, user.id)) {
-      setStep("already_reported");
-    }
+    if (!user) return;
+    let cancelled = false;
+    hasReported(targetType, targetId).then((reported) => {
+      if (reported && !cancelled) setStep("already_reported");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetType, targetId, user]);
+
+  // Close on Escape
+  useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onClose();
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [targetId, user, onClose]);
+  }, [onClose]);
 
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!user) { onClose(); onAuthRequired(); return; }
     if (!reason) return;
     setSubmitting(true);
-    await submitReport(targetType, targetId, reason, detail.trim(), user.id);
+    setError(null);
+    const result = await submitReport(targetType, targetId, reason, detail.trim());
     setSubmitting(false);
-    setStep("submitted");
+    if (!result.error) {
+      setStep("submitted");
+    } else if (result.error.message.includes("already reported")) {
+      // Reported from another tab, or the check above couldn't run
+      setStep("already_reported");
+    } else {
+      setError(result.error.message);
+    }
   }
 
   // Mobile: bottom sheet. Desktop: centered dialog.
@@ -295,7 +313,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                 </label>
                 <textarea
                   value={detail}
-                  onChange={(e) => setDetail(e.target.value.slice(0, 500))}
+                  onChange={(e) => setDetail(e.target.value.slice(0, REPORT_DETAIL_MAX_LENGTH))}
                   placeholder="Any context that helps moderators understand the issue…"
                   rows={3}
                   style={{
@@ -314,9 +332,15 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                   }}
                 />
                 <div style={{ fontSize: "10px", color: "#6b6b78", textAlign: "right", marginTop: "3px", fontFamily: "JetBrains Mono, monospace" }}>
-                  {detail.length}/500
+                  {detail.length}/{REPORT_DETAIL_MAX_LENGTH}
                 </div>
               </div>
+
+              {error && (
+                <p role="alert" style={{ fontSize: "12px", color: "#ef4444", margin: "0 0 12px" }}>
+                  {error}
+                </p>
+              )}
 
               {/* Actions */}
               <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>

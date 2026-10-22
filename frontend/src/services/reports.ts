@@ -1,7 +1,14 @@
 /**
- * Report service
- * Real backend: POST /api/reports, GET /api/reports (admin), PATCH /api/reports/:id
+ * Reports API (backend: core/views/reports.py).
+ *
+ * Anyone signed in can report a post or comment; the admin panel reads the
+ * queue of reported items and records decisions. toReportGroup() is the single
+ * place the API's shapes become the frontend's: statuses arrive upper-case
+ * ("PENDING") and are used lower-case here ("pending").
  */
+
+import type { ApiReport, ApiReportGroup, ApiReportQueuePage, ApiResult } from "../types";
+import { apiFetch } from "./http";
 
 export type ReportReason =
   | "misinformation"
@@ -15,134 +22,143 @@ export type ReportReason =
 
 export type ReportStatus = "pending" | "dismissed" | "actioned";
 
+/** The backend's limit on a report's detail (core/models/report.py). */
+export const REPORT_DETAIL_MAX_LENGTH = 200;
+
+const DELETED_USER = "[deleted]";
+
 export interface Report {
   id: string;
-  targetType: "post" | "comment";
-  targetId: string;
   reason: ReportReason;
   detail: string;
-  reportedBy: string;
+  reportedBy: string; // username
   status: ReportStatus;
   createdAt: string;
   resolvedAt?: string;
   resolvedBy?: string;
 }
 
-// Seeded reports so the admin panel has content out of the box
-export const REPORTS: Report[] = [
-  {
-    id: "r1",
-    targetType: "post",
-    targetId: "p2",
-    reason: "misinformation",
-    detail: "94% stock prediction accuracy is an extraordinary claim with no peer review.",
-    reportedBy: "u3",
-    status: "pending",
-    createdAt: "2025-08-14T10:00:00Z",
-  },
-  {
-    id: "r2",
-    targetType: "post",
-    targetId: "p2",
-    reason: "spam",
-    detail: "This reads like a promotional post for the startup.",
-    reportedBy: "u1",
-    status: "pending",
-    createdAt: "2025-08-14T11:30:00Z",
-  },
-  {
-    id: "r3",
-    targetType: "comment",
-    targetId: "cm4",
-    reason: "harassment",
-    detail: "The tone is condescending and dismissive.",
-    reportedBy: "u2",
-    status: "pending",
-    createdAt: "2025-08-14T12:00:00Z",
-  },
-  {
-    id: "r4",
-    targetType: "post",
-    targetId: "p6",
-    reason: "misinformation",
-    detail: "Framing is misleading — doesn't account for individual variation.",
-    reportedBy: "u4",
-    status: "pending",
-    createdAt: "2025-08-10T15:00:00Z",
-  },
-  {
-    id: "r5",
-    targetType: "post",
-    targetId: "p3",
-    reason: "other",
-    detail: "Title is framed as a question but body presents it as fact.",
-    reportedBy: "u2",
-    status: "dismissed",
-    createdAt: "2025-08-13T20:00:00Z",
-    resolvedAt: "2025-08-13T21:00:00Z",
-    resolvedBy: "admin",
-  },
-];
+/** One reported post or comment with all of its reports: an entry in the admin queue. */
+export interface ReportGroup {
+  targetType: "post" | "comment";
+  targetId: string;
+  target: {
+    postId: string; // the post itself, or the comment's post
+    title: string | null; // posts only
+    body: string;
+    authorUsername: string;
+    removed: boolean;
+  };
+  status: ReportStatus; // pending if any report is, else actioned if any was, else dismissed
+  reportCount: number;
+  latestReportAt: string;
+  resolvedAt?: string; // the latest decision, for the history tab
+  resolvedBy?: string;
+  reports: Report[]; // newest first
+}
 
+/** Which items the admin queue shows; "resolved" is the history tab. */
+export type QueueFilter = "pending" | "resolved" | "actioned" | "dismissed" | "all";
+
+function toStatus(status: ApiReport["status"]): ReportStatus {
+  return status.toLowerCase() as ReportStatus;
+}
+
+function toReport(api: ApiReport): Report {
+  return {
+    id: String(api.id),
+    reason: api.reason as ReportReason,
+    detail: api.detail,
+    reportedBy: api.reportedBy ?? DELETED_USER,
+    status: toStatus(api.status),
+    createdAt: api.createdAt,
+    resolvedAt: api.resolvedAt ?? undefined,
+    resolvedBy: api.resolvedBy ?? undefined,
+  };
+}
+
+export function toReportGroup(api: ApiReportGroup): ReportGroup {
+  return {
+    targetType: api.targetType,
+    targetId: String(api.targetId),
+    target: {
+      postId: String(api.target.postId),
+      title: api.target.title,
+      body: api.target.body,
+      authorUsername: api.target.authorUsername ?? DELETED_USER,
+      removed: api.target.removed,
+    },
+    status: toStatus(api.status),
+    reportCount: api.reportCount,
+    latestReportAt: api.latestReportAt,
+    resolvedAt: api.resolvedAt ?? undefined,
+    resolvedBy: api.resolvedBy ?? undefined,
+    reports: api.reports.map(toReport),
+  };
+}
+
+// --- Reporting ---
+
+/** Report a post or comment as the signed-in user. A repeat report fails with "You've already reported this." */
 export async function submitReport(
   targetType: "post" | "comment",
   targetId: string,
   reason: ReportReason,
-  detail: string,
-  userId: string
-): Promise<void> {
-  // Real: POST /api/reports
-  await delay(400);
-  REPORTS.push({
-    id: Math.random().toString(36).slice(2),
-    targetType,
-    targetId,
-    reason,
-    detail,
-    reportedBy: userId,
-    status: "pending",
-    createdAt: new Date().toISOString(),
+  detail: string
+): Promise<ApiResult<{ id: number }>> {
+  return apiFetch<{ id: number }>("/api/reports/", {
+    method: "POST",
+    json: { targetType, targetId: Number(targetId), reason, detail },
   });
 }
 
-export function hasReported(targetId: string, userId: string): boolean {
-  return REPORTS.some((r) => r.targetId === targetId && r.reportedBy === userId);
+/** Whether the signed-in user has already reported this item. False if it can't be checked. */
+export async function hasReported(targetType: "post" | "comment", targetId: string): Promise<boolean> {
+  const params = new URLSearchParams({ targetType, targetId });
+  const result = await apiFetch<{ reported: boolean }>(`/api/reports/mine/?${params}`);
+  return result.data?.reported ?? false;
 }
 
-// --- Admin actions ---
+// --- Admin queue ---
 
-export async function fetchReports(): Promise<Report[]> {
-  // Real: GET /api/reports (admin-only endpoint)
-  await delay(250);
-  return [...REPORTS].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+export interface ReportQueuePage {
+  groups: ReportGroup[];
+  count: number; // reported items matching the filter
+  hasMore: boolean;
 }
 
-export async function dismissReport(reportId: string, adminId: string): Promise<void> {
-  // Real: PATCH /api/reports/:id { status: "dismissed" }
-  await delay(200);
-  const r = REPORTS.find((x) => x.id === reportId);
-  if (!r) return;
-  r.status = "dismissed";
-  r.resolvedAt = new Date().toISOString();
-  r.resolvedBy = adminId;
+export const REPORT_QUEUE_PAGE_SIZE = 20;
+
+/** One page of reported items. Admins only. */
+export async function fetchReportQueue(
+  filter: QueueFilter,
+  page = 1,
+  pageSize = REPORT_QUEUE_PAGE_SIZE
+): Promise<ApiResult<ReportQueuePage>> {
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (filter !== "all") params.set("status", filter.toUpperCase());
+  const result = await apiFetch<ApiReportQueuePage>(`/api/admin/reports/?${params}`);
+  if (result.error) return result;
+  return {
+    data: { groups: result.data.results.map(toReportGroup), count: result.data.count, hasMore: result.data.next !== null },
+    error: null,
+  };
 }
 
-export async function actionReport(reportId: string, adminId: string): Promise<void> {
-  // Real: PATCH /api/reports/:id { status: "actioned" }
-  // Also marks all sibling reports on the same target as actioned
-  await delay(200);
-  const r = REPORTS.find((x) => x.id === reportId);
-  if (!r) return;
-  const now = new Date().toISOString();
-  REPORTS
-    .filter((x) => x.targetId === r.targetId && x.targetType === r.targetType)
-    .forEach((x) => {
-      x.status = "actioned";
-      x.resolvedAt = now;
-      x.resolvedBy = adminId;
-    });
+/** How many reported items match a filter, for the panel's summary cards. 0 if it can't be fetched. */
+export async function fetchReportCount(filter: QueueFilter): Promise<number> {
+  const result = await fetchReportQueue(filter, 1, 1);
+  return result.data?.count ?? 0;
 }
 
-function delay(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
+/**
+ * Record an admin's decision on one report. Actioning also settles every
+ * pending report on the same item; dismissing is just this one.
+ */
+export async function resolveReport(reportId: string, decision: "dismissed" | "actioned"): Promise<ApiResult<null>> {
+  const result = await apiFetch<unknown>(`/api/admin/reports/${encodeURIComponent(reportId)}/`, {
+    method: "PATCH",
+    json: { status: decision.toUpperCase() },
+  });
+  return result.error ? result : { data: null, error: null };
 }

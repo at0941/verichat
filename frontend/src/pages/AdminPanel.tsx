@@ -1,21 +1,28 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
+import { removeComment, restoreComment } from "../services/comments";
+import { removePost, restorePost } from "../services/posts";
 import {
-  fetchReports,
-  dismissReport,
-  actionReport,
-  type Report,
+  REPORT_QUEUE_PAGE_SIZE,
+  fetchReportCount,
+  fetchReportQueue,
+  resolveReport,
+  type QueueFilter,
+  type ReportGroup,
   type ReportStatus,
 } from "../services/reports";
-import { removePost, removeComment, restorePost, restoreComment } from "../services/moderation";
-import { MOCK_POSTS, MOCK_COMMENTS, MOCK_USERS } from "../services/mockData";
-import type { Page, Post, Comment } from "../types";
+import type { ApiResult, Page } from "../types";
 
 interface Props {
   onNavigate: (page: Page) => void;
 }
 
-type FilterTab = "pending" | "dismissed" | "actioned" | "all";
+/** "history" shows decided items; HistoryFilter narrows it to one kind of decision. */
+type FilterTab = "pending" | "history" | "all";
+type HistoryFilter = "resolved" | "actioned" | "dismissed";
+
+// The server pages up to 50 items; after an action the panel reloads what was on screen, capped there
+const MAX_RELOAD_PAGE_SIZE = 50;
 
 const REASON_LABELS: Record<string, string> = {
   misinformation: "Misinformation",
@@ -34,57 +41,132 @@ const STATUS_CONFIG: Record<ReportStatus, { color: string; bg: string; label: st
   actioned:  { color: "#10b981", bg: "#064e3b22", label: "Actioned" },
 };
 
-// Group reports by target so the admin sees all reports on one item together
-interface ReportGroup {
-  targetType: "post" | "comment";
-  targetId: string;
-  reports: Report[];
-  target: Post | Comment | null;
-  latestStatus: ReportStatus;
-}
+const HISTORY_FILTERS: { value: HistoryFilter; label: string }[] = [
+  { value: "resolved", label: "All decisions" },
+  { value: "actioned", label: "Actioned" },
+  { value: "dismissed", label: "Dismissed" },
+];
 
-function groupReports(reports: Report[]): ReportGroup[] {
-  const map = new Map<string, ReportGroup>();
-  for (const r of reports) {
-    const key = `${r.targetType}:${r.targetId}`;
-    if (!map.has(key)) {
-      const target =
-        r.targetType === "post"
-          ? (MOCK_POSTS.find((p) => p.id === r.targetId) ?? null)
-          : (MOCK_COMMENTS.find((c) => c.id === r.targetId) ?? null);
-      map.set(key, { targetType: r.targetType, targetId: r.targetId, reports: [], target, latestStatus: r.status });
-    }
-    map.get(key)!.reports.push(r);
-  }
-  // Compute group status: if any pending → pending, else if any actioned → actioned, else dismissed
-  for (const g of map.values()) {
-    if (g.reports.some((r) => r.status === "pending")) g.latestStatus = "pending";
-    else if (g.reports.some((r) => r.status === "actioned")) g.latestStatus = "actioned";
-    else g.latestStatus = "dismissed";
-  }
-  return [...map.values()].sort((a, b) => {
-    const order = { pending: 0, actioned: 1, dismissed: 2 };
-    return order[a.latestStatus] - order[b.latestStatus];
-  });
+/** Posts and comments have separate ids, so a group is identified by both. */
+function groupKey(group: ReportGroup): string {
+  return `${group.targetType}:${group.targetId}`;
 }
 
 export default function AdminPanel({ onNavigate }: Props) {
   const { user } = useAuth();
+  const isAdmin = !!user?.isAdmin;
+  const [tab, setTab] = useState<FilterTab>("pending");
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("resolved");
   const [groups, setGroups] = useState<ReportGroup[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [paging, setPaging] = useState({ nextPage: 2, pageSize: REPORT_QUEUE_PAGE_SIZE });
+  const [counts, setCounts] = useState<Record<ReportStatus, number>>({ pending: 0, actioned: 0, dismissed: 0 });
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<FilterTab>("pending");
-  const [acting, setActing] = useState<string | null>(null); // targetId being actioned
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [acting, setActing] = useState<string | null>(null); // groupKey being worked on
 
-  const reload = useCallback(async () => {
-    const reports = await fetchReports();
-    setGroups(groupReports(reports));
+  const filter: QueueFilter = tab === "history" ? historyFilter : tab;
+  // Only the latest load may update the list, so switching tabs quickly never shows a stale page
+  const latestLoad = useRef(0);
+
+  const loadCounts = useCallback(async () => {
+    const [pending, actioned, dismissed] = await Promise.all(
+      (["pending", "actioned", "dismissed"] as const).map(fetchReportCount)
+    );
+    setCounts({ pending, actioned, dismissed });
+  }, []);
+
+  /** Load the list from the start, `pageSize` items at once. */
+  const loadFirstPage = useCallback(async (f: QueueFilter, pageSize = REPORT_QUEUE_PAGE_SIZE) => {
+    const loadId = ++latestLoad.current;
+    setLoading(true);
+    setError(null);
+    const result = await fetchReportQueue(f, 1, pageSize);
+    if (loadId !== latestLoad.current) return;
+    if (result.error) {
+      setError(result.error.message);
+    } else {
+      setGroups(result.data.groups);
+      setHasMore(result.data.hasMore);
+      setPaging({ nextPage: 2, pageSize });
+    }
     setLoading(false);
   }, []);
 
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    if (!isAdmin) return;
+    loadFirstPage(filter);
+  }, [isAdmin, filter, loadFirstPage]);
+
+  useEffect(() => {
+    if (isAdmin) loadCounts();
+  }, [isAdmin, loadCounts]);
+
+  async function loadMore() {
+    const loadId = latestLoad.current;
+    setLoadingMore(true);
+    const result = await fetchReportQueue(filter, paging.nextPage, paging.pageSize);
+    setLoadingMore(false);
+    if (loadId !== latestLoad.current) return;
+    if (result.error) {
+      setError(result.error.message);
+      return;
+    }
+    // Items can shift between pages as others are resolved; skip any already shown
+    setGroups((prev) => {
+      const shown = new Set(prev.map(groupKey));
+      return [...prev, ...result.data.groups.filter((g) => !shown.has(groupKey(g)))];
+    });
+    setHasMore(result.data.hasMore);
+    setPaging((p) => ({ ...p, nextPage: p.nextPage + 1 }));
+  }
+
+  /**
+   * Run an action on a group, then reload what was on screen and the counts.
+   * Resolved items leave the pending list and the rest move up, so the list
+   * is reloaded from the start rather than paged onward.
+   */
+  async function act(group: ReportGroup, action: () => Promise<ApiResult<unknown> | void>) {
+    setActing(groupKey(group));
+    setError(null);
+    const result = await action();
+    if (result && result.error) setError(result.error.message);
+    const onScreen = Math.min(Math.max(groups.length, REPORT_QUEUE_PAGE_SIZE), MAX_RELOAD_PAGE_SIZE);
+    await Promise.all([loadFirstPage(filter, onScreen), loadCounts()]);
+    setActing(null);
+  }
+
+  function handleRemove(group: ReportGroup) {
+    const pending = group.reports.find((r) => r.status === "pending");
+    if (!pending) return;
+    return act(group, async () => {
+      const removed = group.targetType === "post" ? await removePost(group.targetId) : await removeComment(group.targetId);
+      // 404 means it was already removed (e.g. by its author): still settle the reports
+      if (removed.error && removed.error.code !== "404") return removed;
+      return resolveReport(pending.id, "actioned"); // settles every pending report on the item
+    });
+  }
+
+  function handleRestore(group: ReportGroup) {
+    return act(group, () => (group.targetType === "post" ? restorePost(group.targetId) : restoreComment(group.targetId)));
+  }
+
+  function handleDismissAll(group: ReportGroup) {
+    return act(group, async () => {
+      for (const report of group.reports.filter((r) => r.status === "pending")) {
+        const result = await resolveReport(report.id, "dismissed");
+        if (result.error) return result;
+      }
+    });
+  }
+
+  function handleDismissOne(group: ReportGroup, reportId: string) {
+    return act(group, () => resolveReport(reportId, "dismissed"));
+  }
 
   // Guard — redirect non-admins
-  if (!user?.isAdmin) {
+  if (!isAdmin) {
     return (
       <div style={{ maxWidth: "600px", margin: "80px auto", padding: "0 16px", textAlign: "center" }}>
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: "10px", padding: "40px" }}>
@@ -101,37 +183,6 @@ export default function AdminPanel({ onNavigate }: Props) {
         </div>
       </div>
     );
-  }
-
-  const filtered = groups.filter((g) => filter === "all" || g.latestStatus === filter);
-  const pendingCount = groups.filter((g) => g.latestStatus === "pending").length;
-
-  async function handleRemove(group: ReportGroup) {
-    setActing(group.targetId);
-    const firstPendingReportId = group.reports.find((r) => r.status === "pending")?.id;
-    if (!firstPendingReportId) { setActing(null); return; }
-    if (group.targetType === "post") await removePost(group.targetId);
-    else await removeComment(group.targetId);
-    await actionReport(firstPendingReportId, user!.id);
-    await reload();
-    setActing(null);
-  }
-
-  async function handleRestore(group: ReportGroup) {
-    setActing(group.targetId);
-    if (group.targetType === "post") await restorePost(group.targetId);
-    else await restoreComment(group.targetId);
-    await reload();
-    setActing(null);
-  }
-
-  async function handleDismissAll(group: ReportGroup) {
-    setActing(group.targetId);
-    for (const r of group.reports.filter((r) => r.status === "pending")) {
-      await dismissReport(r.id, user!.id);
-    }
-    await reload();
-    setActing(null);
   }
 
   return (
@@ -151,15 +202,14 @@ export default function AdminPanel({ onNavigate }: Props) {
             </span>
           </h1>
           <p style={{ fontSize: "12px", color: "#6b6b78", margin: "2px 0 0" }}>
-            Logged in as {user.displayName || user.username}
+            Logged in as {user!.displayName || user!.username}
           </p>
         </div>
       </div>
 
-      {/* Stats row */}
+      {/* Stats row: reported items by status; clicking one opens its list */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "10px", marginBottom: "20px" }}>
         {(["pending", "actioned", "dismissed"] as const).map((s) => {
-          const count = groups.filter((g) => g.latestStatus === s).length;
           const cfg = STATUS_CONFIG[s];
           return (
             <div
@@ -174,10 +224,14 @@ export default function AdminPanel({ onNavigate }: Props) {
                 borderLeftColor: cfg.color,
                 borderLeftWidth: "3px",
               }}
-              onClick={() => setFilter(s)}
+              onClick={() => {
+                if (s === "pending") return setTab("pending");
+                setTab("history");
+                setHistoryFilter(s);
+              }}
             >
               <div style={{ fontSize: "22px", fontWeight: 700, fontFamily: "JetBrains Mono, monospace", color: cfg.color }}>
-                {count}
+                {counts[s]}
               </div>
               <div style={{ fontSize: "11px", color: "#6b6b78", textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: "JetBrains Mono, monospace", marginTop: "2px" }}>
                 {cfg.label}
@@ -188,57 +242,86 @@ export default function AdminPanel({ onNavigate }: Props) {
       </div>
 
       {/* Filter tabs */}
-      <div style={{ display: "flex", gap: "4px", marginBottom: "16px", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px", padding: "4px" }}>
-        {(["pending", "actioned", "dismissed", "all"] as FilterTab[]).map((tab) => (
+      <div style={{ display: "flex", gap: "4px", marginBottom: tab === "history" ? "10px" : "16px", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px", padding: "4px" }}>
+        {(["pending", "history", "all"] as FilterTab[]).map((t) => (
           <button
-            key={tab}
-            onClick={() => setFilter(tab)}
+            key={t}
+            onClick={() => setTab(t)}
             style={{
               padding: "6px 14px",
               border: "none",
               borderRadius: "5px",
               cursor: "pointer",
               fontSize: "12px",
-              fontWeight: filter === tab ? 600 : 400,
+              fontWeight: tab === t ? 600 : 400,
               fontFamily: "Inter, sans-serif",
-              background: filter === tab ? "#f59e0b" : "transparent",
-              color: filter === tab ? "#0d0d0f" : "#6b6b78",
+              background: tab === t ? "#f59e0b" : "transparent",
+              color: tab === t ? "#0d0d0f" : "#6b6b78",
               transition: "all 150ms ease",
               display: "flex",
               alignItems: "center",
               gap: "5px",
             }}
           >
-            {tab.charAt(0).toUpperCase() + tab.slice(1)}
-            {tab === "pending" && pendingCount > 0 && (
+            {t.charAt(0).toUpperCase() + t.slice(1)}
+            {t === "pending" && counts.pending > 0 && (
               <span style={{ background: "#dc2626", color: "#fff", borderRadius: "10px", fontSize: "10px", padding: "1px 5px", fontFamily: "JetBrains Mono, monospace" }}>
-                {pendingCount}
+                {counts.pending}
               </span>
             )}
           </button>
         ))}
       </div>
 
+      {/* History narrows to one kind of decision */}
+      {tab === "history" && (
+        <div style={{ display: "flex", gap: "6px", marginBottom: "16px", flexWrap: "wrap" }}>
+          {HISTORY_FILTERS.map(({ value, label }) => (
+            <button
+              key={value}
+              onClick={() => setHistoryFilter(value)}
+              style={{
+                ...ghostSmBtn,
+                borderColor: historyFilter === value ? "#f59e0b" : "var(--border)",
+                color: historyFilter === value ? "#f59e0b" : "var(--secondary-foreground)",
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <p role="alert" style={{ fontSize: "12px", color: "#ef4444", margin: "0 0 12px" }}>
+          {error}
+        </p>
+      )}
+
       {/* Report groups */}
-      {loading ? (
+      {loading && groups.length === 0 ? (
         <div style={{ color: "#6b6b78", fontSize: "13px", padding: "24px" }}>Loading reports…</div>
-      ) : filtered.length === 0 ? (
+      ) : groups.length === 0 ? (
         <EmptyState filter={filter} />
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          {filtered.map((group) => (
+        <div style={{ display: "flex", flexDirection: "column", gap: "12px", opacity: loading ? 0.6 : 1, transition: "opacity 150ms ease" }}>
+          {groups.map((group) => (
             <ReportGroupCard
-              key={`${group.targetType}:${group.targetId}`}
+              key={groupKey(group)}
               group={group}
-              acting={acting === group.targetId}
+              acting={acting === groupKey(group)}
               onRemove={() => handleRemove(group)}
               onRestore={() => handleRestore(group)}
               onDismissAll={() => handleDismissAll(group)}
+              onDismissOne={(reportId) => handleDismissOne(group, reportId)}
               onNavigate={onNavigate}
-              adminId={user.id}
-              onReload={reload}
             />
           ))}
+          {hasMore && (
+            <button onClick={loadMore} disabled={loadingMore} style={{ ...ghostSmBtn, alignSelf: "center", padding: "7px 16px", fontSize: "12px" }}>
+              {loadingMore ? "Loading…" : "Load more"}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -251,42 +334,25 @@ function ReportGroupCard({
   onRemove,
   onRestore,
   onDismissAll,
+  onDismissOne,
   onNavigate,
-  adminId,
-  onReload,
 }: {
   group: ReportGroup;
   acting: boolean;
   onRemove: () => void;
   onRestore: () => void;
   onDismissAll: () => void;
+  onDismissOne: (reportId: string) => void;
   onNavigate: (p: Page) => void;
-  adminId: string;
-  onReload: () => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const cfg = STATUS_CONFIG[group.latestStatus];
-  const target = group.target;
-  const isRemoved = target ? ("removed" in target ? target.removed : false) : false;
-
+  const cfg = STATUS_CONFIG[group.status];
+  const { target } = group;
+  const isRemoved = target.removed;
   const isPost = group.targetType === "post";
-  const post = isPost ? (target as Post | null) : null;
-  const comment = !isPost ? (target as Comment | null) : null;
 
-  const snippet = post
-    ? (post.removed ? "[removed by moderator]" : post.title)
-    : comment
-    ? (comment.removed ? "[removed by moderator]" : comment.body.slice(0, 120))
-    : "[content not found]";
-
-  const authorUsername = post?.authorUsername ?? comment?.authorUsername ?? "unknown";
-  const communityName = post?.communityName;
-  const pendingReports = group.reports.filter((r) => r.status === "pending");
-
-  // Resolve reporters to usernames
-  function reporterName(userId: string) {
-    return MOCK_USERS.find((u) => u.id === userId)?.username ?? userId;
-  }
+  // Admins see the content even once removed, so they can judge a restore
+  const snippet = target.title ?? target.body.slice(0, 120);
 
   return (
     <div
@@ -336,10 +402,14 @@ function ReportGroupCard({
               {snippet}
             </p>
             <div style={{ display: "flex", gap: "10px", marginTop: "5px", flexWrap: "wrap", fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
-              <span>u/{authorUsername}</span>
-              {communityName && <span>r/{communityName}</span>}
-              <span style={{ color: cfg.color }}>{cfg.label}</span>
-              <span>{group.reports.length} report{group.reports.length !== 1 ? "s" : ""}</span>
+              <span>u/{target.authorUsername}</span>
+              {isRemoved && <span>removed</span>}
+              <span>{group.reportCount} report{group.reportCount !== 1 ? "s" : ""}</span>
+              {group.status !== "pending" && group.resolvedAt && (
+                <span style={{ color: cfg.color }}>
+                  {cfg.label.toLowerCase()} by u/{group.resolvedBy ?? "admin"} · {formatDate(group.resolvedAt)}
+                </span>
+              )}
             </div>
           </div>
 
@@ -383,17 +453,15 @@ function ReportGroupCard({
 
         {/* Actions */}
         <div style={{ display: "flex", gap: "8px", marginTop: "12px", alignItems: "center", flexWrap: "wrap" }}>
-          {isPost && post && !post.removed && (
-            <button
-              onClick={() => onNavigate({ name: "post", postId: group.targetId })}
-              style={ghostSmBtn}
-            >
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
-              </svg>
-              View post
-            </button>
-          )}
+          <button
+            onClick={() => onNavigate({ name: "post", postId: target.postId })}
+            style={ghostSmBtn}
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+            </svg>
+            {isPost ? "View post" : "View thread"}
+          </button>
 
           <button
             onClick={() => setExpanded((v) => !v)}
@@ -402,11 +470,11 @@ function ReportGroupCard({
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
             </svg>
-            {expanded ? "Hide" : "Show"} reports ({group.reports.length})
+            {expanded ? "Hide" : "Show"} reports ({group.reportCount})
           </button>
 
           <div style={{ marginLeft: "auto", display: "flex", gap: "6px" }}>
-            {group.latestStatus === "pending" && (
+            {group.status === "pending" && (
               <>
                 <button onClick={onDismissAll} disabled={acting} style={{ ...ghostSmBtn, opacity: acting ? 0.5 : 1 }}>
                   Dismiss all
@@ -489,7 +557,7 @@ function ReportGroupCard({
                     {REASON_LABELS[r.reason]}
                   </span>
                   <span style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
-                    u/{reporterName(r.reportedBy)} · {formatDate(r.createdAt)}
+                    u/{r.reportedBy} · {formatDate(r.createdAt)}
                   </span>
                   {r.resolvedAt && (
                     <span style={{ fontSize: "10px", color: STATUS_CONFIG[r.status].color, fontFamily: "JetBrains Mono, monospace" }}>
@@ -505,10 +573,8 @@ function ReportGroupCard({
               </div>
               {r.status === "pending" && (
                 <button
-                  onClick={async () => {
-                    await dismissReport(r.id, adminId);
-                    await onReload();
-                  }}
+                  onClick={() => onDismissOne(r.id)}
+                  disabled={acting}
                   style={{ ...ghostSmBtn, fontSize: "10px", padding: "3px 8px", flexShrink: 0 }}
                 >
                   Dismiss
@@ -522,9 +588,10 @@ function ReportGroupCard({
   );
 }
 
-function EmptyState({ filter }: { filter: FilterTab }) {
-  const msgs: Record<FilterTab, string> = {
+function EmptyState({ filter }: { filter: QueueFilter }) {
+  const msgs: Record<QueueFilter, string> = {
     pending: "No pending reports. The platform is clean.",
+    resolved: "No decisions yet.",
     dismissed: "No dismissed reports yet.",
     actioned: "No actioned reports yet.",
     all: "No reports have been submitted yet.",
