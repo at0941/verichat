@@ -8,9 +8,11 @@ class PostQuerySet(models.QuerySet):
     def with_feed_fields(self, user):
         """Annotate what PostSerializer shows beyond the post's own columns.
 
-        `upvotes`/`downvotes` are live totals and `user_vote` is `user`'s own
-        vote (1, -1 or 0; always 0 when signed out).
+        `upvotes`/`downvotes` are live totals, `user_vote` is `user`'s own vote
+        (1, -1 or 0; always 0 when signed out) and `comment_count` counts the
+        comments that haven't been removed.
         """
+        from .comment import Comment
         from .vote import PostVote
 
         if user.is_authenticated:
@@ -18,11 +20,20 @@ class PostQuerySet(models.QuerySet):
             user_vote = Coalesce(Subquery(own_vote), 0)
         else:
             user_vote = Value(0)
+        # A subquery, not Count("comments"): a second join next to the votes one
+        # would multiply every vote total (and the sorters' Sum) by the comment count.
+        comments = (
+            Comment.objects.filter(post=OuterRef("pk"), removed=False)
+            .values("post")
+            .annotate(count=Count("pk"))
+            .values("count")
+        )
 
         return self.annotate(
             upvotes=Count("votes", filter=Q(votes__value=1)),
             downvotes=Count("votes", filter=Q(votes__value=-1)),
             user_vote=user_vote,
+            comment_count=Coalesce(Subquery(comments), 0),
         )
 
 
@@ -31,8 +42,8 @@ class Post(models.Model):
 
     Vote totals and comment counts are not stored here, unlike the data
     model's upvotes/downvotes/commentCount columns: like Community's
-    member_count they are meant to be annotated from the PostVote and Comment
-    tables once those exist, so they cannot drift.
+    member_count they are annotated from the PostVote and Comment tables
+    (see PostQuerySet.with_feed_fields), so they cannot drift.
 
     Removal is soft (FR-14): moderators set `removed` so the thread and its
     reports survive, and listings filter removed posts out.

@@ -119,6 +119,7 @@ REST_FRAMEWORK = {
         "register": "5/hour",
         "factcheck": "10/hour",
         "post": "10/hour",  # each post queues a fact-check
+        "comment": "30/hour",
     },
 }
 

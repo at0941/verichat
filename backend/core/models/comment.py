@@ -1,17 +1,27 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import Count, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 
 
 class CommentQuerySet(models.QuerySet):
     def with_feed_fields(self, user):
         """Annotate what CommentSerializer shows beyond the comment's own columns.
 
-        TODO: like PostQuerySet.with_feed_fields, annotate
-          - `upvotes` / `downvotes`: Count of `votes` with value 1 / -1
-          - `user_vote`: `user`'s own CommentVote value via a Subquery, Coalesce'd to 0
-            (always Value(0) when `user` isn't authenticated)
+        `upvotes`/`downvotes` are live totals and `user_vote` is `user`'s own
+        vote (1, -1 or 0; always 0 when signed out). Mirrors PostQuerySet.
         """
-        raise NotImplementedError
+        if user.is_authenticated:
+            own_vote = CommentVote.objects.filter(comment=OuterRef("pk"), user=user).values("value")[:1]
+            user_vote = Coalesce(Subquery(own_vote), 0)
+        else:
+            user_vote = Value(0)
+
+        return self.annotate(
+            upvotes=Count("votes", filter=Q(votes__value=1)),
+            downvotes=Count("votes", filter=Q(votes__value=-1)),
+            user_vote=user_vote,
+        )
 
 
 class Comment(models.Model):

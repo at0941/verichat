@@ -9,7 +9,7 @@ import SidebarLayout from "../components/SidebarLayout";
 import { CommunitySummaryCard, FactCheckCard } from "../components/SidebarCards";
 import { fetchCommunities } from "../services/communities";
 import { DEFAULT_POLL_MS, fetchFactCheck, isCheckPending, toFactCheckResult } from "../services/factChecks";
-import { removeComment, restoreComment } from "../services/moderation";
+import { COMMENT_MAX_LENGTH, removeComment, restoreComment } from "../services/comments";
 import type { Post, Comment, Community, Page } from "../types";
 
 interface Props {
@@ -27,6 +27,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   const [commentBody, setCommentBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [commentError, setCommentError] = useState<string | null>(null);
   const [communities, setCommunities] = useState<Community[]>([]);
 
   useEffect(() => {
@@ -65,29 +66,45 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
     e.preventDefault();
     if (!user) { onAuthRequired(); return; }
     if (!commentBody.trim()) return;
+    if (await postComment(commentBody, parentId)) setCommentBody("");
+  }
+
+  /** Send a comment or reply; returns whether it went through. Errors show above the thread. */
+  async function postComment(body: string, parentId: string | null): Promise<boolean> {
     setSubmitting(true);
-    const comment = await addComment(postId, commentBody, parentId);
-    setComments((prev) => [...prev, comment]);
-    setCommentBody("");
-    setReplyTo(null);
-    setSubmitting(false);
+    setCommentError(null);
+    try {
+      const comment = await addComment(postId, body, parentId);
+      setComments((prev) => [...prev, comment]);
+      setPost((p) => (p ? { ...p, commentCount: p.commentCount + 1 } : p));
+      setReplyTo(null);
+      return true;
+    } catch (err) {
+      setCommentError(err instanceof Error && err.message ? err.message : "Couldn't post your comment. Please try again.");
+      return false;
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleCommentVote(commentId: string, vote: 1 | -1 | 0) {
     if (!user) { onAuthRequired(); return; }
-    await castCommentVote(commentId, vote);
-    setComments((prev) =>
-      prev.map((c) => {
-        if (c.id !== commentId) return c;
-        let up = c.upvotes;
-        let down = c.downvotes;
-        if (c.userVote === 1) up--;
-        if (c.userVote === -1) down--;
-        if (vote === 1) up++;
-        if (vote === -1) down++;
-        return { ...c, userVote: vote, upvotes: up, downvotes: down };
-      })
-    );
+    const totals = await castCommentVote(commentId, vote);
+    if (totals) setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, ...totals } : c)));
+  }
+
+  async function handleRemoveComment(id: string) {
+    const result = await removeComment(id);
+    if (result.error) return;
+    setComments((prev) => prev.map((c) => (c.id === id ? { ...c, removed: true, removedAt: new Date().toISOString() } : c)));
+    setPost((p) => (p ? { ...p, commentCount: Math.max(0, p.commentCount - 1) } : p));
+  }
+
+  async function handleRestoreComment(id: string) {
+    const result = await restoreComment(id);
+    if (result.error) return;
+    setComments((prev) => prev.map((c) => (c.id === id ? result.data : c)));
+    setPost((p) => (p ? { ...p, commentCount: p.commentCount + 1 } : p));
   }
 
   if (loading) {
@@ -163,14 +180,21 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
         }}
       >
         <h3 style={{ fontSize: "12px", fontWeight: 600, color: "var(--secondary-foreground)", margin: "0 0 10px", letterSpacing: "0.04em" }}>
-          {comments.length} {comments.length === 1 ? "COMMENT" : "COMMENTS"}
+          {post.commentCount} {post.commentCount === 1 ? "COMMENT" : "COMMENTS"}
         </h3>
+
+        {commentError && (
+          <p role="alert" style={{ fontSize: "12px", color: "#ef4444", margin: "0 0 8px" }}>
+            {commentError}
+          </p>
+        )}
 
         {user ? (
           <form onSubmit={(e) => handleComment(e, null)}>
             <textarea
               value={commentBody}
               onChange={(e) => setCommentBody(e.target.value)}
+              maxLength={COMMENT_MAX_LENGTH}
               placeholder="Share your thoughts…"
               rows={2}
               style={{
@@ -256,21 +280,11 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
             replyTo={replyTo}
             setReplyTo={setReplyTo}
             onReply={async (body, parentId) => {
-              if (!user) { onAuthRequired(); return; }
-              setSubmitting(true);
-              const c = await addComment(postId, body, parentId);
-              setComments((prev) => [...prev, c]);
-              setReplyTo(null);
-              setSubmitting(false);
+              if (!user) { onAuthRequired(); return false; }
+              return postComment(body, parentId);
             }}
-            onAdminRemove={async (id) => {
-              await removeComment(id);
-              setComments((prev) => prev.map((c) => c.id === id ? { ...c, removed: true, removedAt: new Date().toISOString() } : c));
-            }}
-            onAdminRestore={async (id) => {
-              await restoreComment(id);
-              setComments((prev) => prev.map((c) => c.id === id ? { ...c, removed: false, removedAt: undefined } : c));
-            }}
+            onRemove={handleRemoveComment}
+            onAdminRestore={handleRestoreComment}
           />
         ))}
       </div>
@@ -287,18 +301,20 @@ function CommentThread({
   replyTo,
   setReplyTo,
   onReply,
-  onAdminRemove,
+  onRemove,
   onAdminRestore,
 }: {
   comment: Comment;
   replies: Comment[];
   onVote: (id: string, vote: 1 | -1 | 0) => void;
-  user: { username: string; isAdmin?: boolean } | null;
+  user: { id: string; username: string; isAdmin?: boolean } | null;
   onAuthRequired: () => void;
   replyTo: string | null;
   setReplyTo: (id: string | null) => void;
-  onReply: (body: string, parentId: string) => Promise<void>;
-  onAdminRemove: (id: string) => Promise<void>;
+  /** Resolves to whether the reply went through. */
+  onReply: (body: string, parentId: string) => Promise<boolean>;
+  /** Remove a comment: its author (FR-09) or an admin (FR-14). */
+  onRemove: (id: string) => Promise<void>;
   onAdminRestore: (id: string) => Promise<void>;
 }) {
   const [replyBody, setReplyBody] = useState("");
@@ -310,10 +326,12 @@ function CommentThread({
     e.preventDefault();
     if (!replyBody.trim()) return;
     setSubmitting(true);
-    await onReply(replyBody, comment.id);
-    setReplyBody("");
+    if (await onReply(replyBody, comment.id)) setReplyBody("");
     setSubmitting(false);
   }
+
+  const isAuthor = !!user && user.id === comment.authorId;
+  const canRemove = isAuthor || !!user?.isAdmin;
 
   return (
     <div style={{ padding: "12px 0", borderBottom: "1px solid var(--border)" }}>
@@ -412,11 +430,12 @@ function CommentThread({
               report
             </button>
 
-            {user?.isAdmin && !comment.removed && (
+            {canRemove && !comment.removed && (
               <button
                 onClick={async () => {
+                  if (isAuthor && !user?.isAdmin && !window.confirm("Delete this comment? This can't be undone.")) return;
                   setModerating(true);
-                  await onAdminRemove(comment.id);
+                  await onRemove(comment.id);
                   setModerating(false);
                 }}
                 disabled={moderating}
@@ -436,14 +455,14 @@ function CommentThread({
                 }}
                 onMouseEnter={(e) => { if (!moderating) e.currentTarget.style.color = "#ef4444"; }}
                 onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
-                title="Admin: remove comment"
+                title={isAuthor ? "Delete your comment" : "Admin: remove comment"}
               >
                 {moderating ? "…" : (
                   <>
                     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
                     </svg>
-                    remove
+                    {isAuthor ? "delete" : "remove"}
                   </>
                 )}
               </button>
@@ -490,6 +509,7 @@ function CommentThread({
               <textarea
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
+                maxLength={COMMENT_MAX_LENGTH}
                 placeholder={`Reply to u/${comment.authorUsername}…`}
                 rows={2}
                 style={{

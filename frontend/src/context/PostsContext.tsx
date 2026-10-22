@@ -8,10 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import type { Post, Comment, SortOrder } from "../types";
-import { fetchComments, createComment, voteComment } from "../services/api";
+import { createComment, fetchComments, voteComment } from "../services/comments";
 import { DEFAULT_POLL_MS, fetchFactCheckSummaries, isCheckPending, toFactCheckResult } from "../services/factChecks";
 import { createPost, fetchPost, fetchPostPage, votePost, type FeedQuery, type NewPost } from "../services/posts";
-import { useAuth } from "./AuthContext";
 
 interface PostsContextValue {
   posts: Post[];
@@ -29,8 +28,10 @@ interface PostsContextValue {
   /** Vote on a post; resolves to its new totals, or null if the vote didn't go through. */
   castVote: (postId: string, vote: 1 | -1 | 0) => Promise<VoteTotals | null>;
   getComments: (postId: string) => Promise<Comment[]>;
+  /** Comment on a post; rejects with an Error whose message is fit to show the user. */
   addComment: (postId: string, body: string, parentId?: string | null) => Promise<Comment>;
-  castCommentVote: (commentId: string, vote: 1 | -1 | 0) => Promise<void>;
+  /** Vote on a comment; resolves to its new totals, or null if the vote didn't go through. */
+  castCommentVote: (commentId: string, vote: 1 | -1 | 0) => Promise<VoteTotals | null>;
   updatePost: (post: Post) => void;
 }
 
@@ -50,7 +51,7 @@ const POSTS_FALLBACK: PostsContextValue = {
   castVote: async () => null,
   getComments: async () => [],
   addComment: () => Promise.reject(new Error("PostsProvider not mounted")),
-  castCommentVote: noOp,
+  castCommentVote: async () => null,
   updatePost: () => {},
 };
 
@@ -70,7 +71,6 @@ export function PostsProvider({ children }: { children: ReactNode }) {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [postsError, setPostsError] = useState<string | null>(null);
-  const { user } = useAuth();
 
   // Only the latest browse may update state, so switching sort or community
   // quickly never shows an older, slower response or appends to the wrong feed.
@@ -169,16 +169,20 @@ export function PostsProvider({ children }: { children: ReactNode }) {
 
   const getComments = useCallback((postId: string) => fetchComments(postId), []);
 
-  const addComment = useCallback(
-    (postId: string, body: string, parentId: string | null = null) =>
-      createComment(postId, body, parentId, user),
-    [user]
-  );
+  const addComment = useCallback(async (postId: string, body: string, parentId: string | null = null) => {
+    const result = await createComment(postId, body, parentId);
+    if (result.error) {
+      const fields = result.error.fields;
+      throw new Error(fields ? Object.values(fields)[0] : result.error.message);
+    }
+    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, commentCount: p.commentCount + 1 } : p)));
+    return result.data;
+  }, []);
 
-  const castCommentVote = useCallback(
-    (commentId: string, vote: 1 | -1 | 0) => voteComment(commentId, vote),
-    []
-  );
+  const castCommentVote = useCallback(async (commentId: string, vote: 1 | -1 | 0): Promise<VoteTotals | null> => {
+    const result = await voteComment(commentId, vote);
+    return result.error ? null : result.data;
+  }, []);
 
   const updatePost = useCallback((post: Post) => {
     setPosts((prev) => prev.map((p) => (p.id === post.id ? post : p)));

@@ -138,6 +138,22 @@ export interface ApiPost {
   removedAt: string | null;
 }
 
+/** A comment exactly as the Django API returns it (core.serializers.CommentSerializer). */
+export interface ApiComment {
+  id: number;
+  postId: number;
+  authorId: number | null; // null once the author's account is deleted
+  authorUsername: string | null;
+  parentId: number | null;
+  body: string; // "" for a removed comment, except to admins
+  upvotes: number;
+  downvotes: number;
+  userVote: 1 | -1 | 0;
+  createdAt: string;
+  removed: boolean;
+  removedAt: string | null;
+}
+
 /** One page of the feed (GET /api/posts/). */
 export interface ApiPostPage {
   count: number;

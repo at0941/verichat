@@ -8,7 +8,7 @@ class PostSerializer(serializers.ModelSerializer):
     """A post in the feed or on its own page, in the shape of the frontend's Post type.
 
     Expects the queryset to come from Post.objects...with_feed_fields(user),
-    which annotates the vote totals and the viewer's own vote, and to have
+    which annotates the vote totals, the viewer's own vote and the comment count, and to have
     select_related("community", "author").
     """
 
@@ -19,7 +19,7 @@ class PostSerializer(serializers.ModelSerializer):
     upvotes = serializers.IntegerField(read_only=True)
     downvotes = serializers.IntegerField(read_only=True)
     userVote = serializers.IntegerField(source="user_vote", read_only=True)
-    commentCount = serializers.SerializerMethodField()
+    commentCount = serializers.IntegerField(source="comment_count", read_only=True)
     # The feed fetches verdict badges for a whole page at once through
     # GET /api/factchecks/?ids=..., so only the id is sent here.
     factCheckId = serializers.IntegerField(source="fact_check_id", read_only=True, allow_null=True)
@@ -49,10 +49,6 @@ class PostSerializer(serializers.ModelSerializer):
             "removedAt",
         ]
         read_only_fields = fields
-
-    def get_commentCount(self, post) -> int:
-        # TODO: annotate a comment count in with_feed_fields once Comment exists.
-        return 0
 
 
 class PostCreateSerializer(serializers.ModelSerializer):

@@ -9,6 +9,10 @@ class CommentSerializer(serializers.ModelSerializer):
     Expects the queryset to come from Comment.objects...with_feed_fields(user),
     which annotates the vote totals and the viewer's own vote, and to have
     select_related("author").
+
+    A removed comment keeps its place in the thread so its replies still have
+    a parent, but its body is blanked for everyone except admins. Pass
+    context={"request": request} so admins can be told apart.
     """
 
     postId = serializers.IntegerField(source="post_id", read_only=True)
@@ -39,12 +43,21 @@ class CommentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
+    def to_representation(self, comment):
+        data = super().to_representation(comment)
+        request = self.context.get("request")
+        if comment.removed and not (request and request.user.is_staff):
+            data["body"] = ""
+        return data
+
 
 class CommentCreateSerializer(serializers.ModelSerializer):
     """Payload for commenting (FR-09): {body, parentId?}.
 
-    The post comes from the URL and the author from the request: pass both to
-    save(post=post, author=request.user). Respond with CommentSerializer.
+    The post comes from the URL and the author from the request: pass the post
+    in as context={"post": post}, then save(post=post, author=request.user).
+    The body is trimmed, so a whitespace-only comment is rejected as blank.
+    Respond with CommentSerializer.
     """
 
     parentId = serializers.PrimaryKeyRelatedField(
@@ -60,10 +73,11 @@ class CommentCreateSerializer(serializers.ModelSerializer):
         fields = ["body", "parentId"]
 
     def validate(self, attrs):
-        # TODO: a reply must be to a comment on the same post, and not to a
-        # removed comment. The post isn't in the payload: have the view pass it
-        # in with CommentCreateSerializer(data=..., context={"post": post}) and
-        # compare against attrs["parent"].post_id here.
+        parent = attrs.get("parent")
+        if parent is not None:
+            # A reply must stay in its own thread, and a removed comment can't gather new replies
+            if parent.post_id != self.context["post"].pk or parent.removed:
+                raise serializers.ValidationError({"parentId": "The comment you're replying to doesn't exist."})
         return attrs
 
 
