@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from ..models import User
 from ..models.user import hex_colour
+from ..services.images import MAX_ZOOM, SquareCrop
 from ..services.users import calculate_karma
 
 
@@ -46,6 +47,18 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
 
 
 class ProfilePictureSerializer(serializers.Serializer):
-    """Upload payload for a new profile picture (FR-05)."""
+    """Upload payload for a new profile picture (FR-05): the image, plus how to frame it.
+
+    cropX / cropY are the centre of the square to keep, as a fraction of the
+    image's width and height; zoom 1 keeps the largest square, up to MAX_ZOOM.
+    All three are optional and default to the largest centred square.
+    """
 
     image = serializers.ImageField()
+    cropX = serializers.FloatField(min_value=0, max_value=1, default=0.5)
+    cropY = serializers.FloatField(min_value=0, max_value=1, default=0.5)
+    zoom = serializers.FloatField(min_value=1, max_value=MAX_ZOOM, default=1)
+
+    def to_crop(self) -> SquareCrop:
+        data = self.validated_data
+        return SquareCrop(center_x=data["cropX"], center_y=data["cropY"], zoom=data["zoom"])

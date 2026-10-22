@@ -5,7 +5,7 @@ from django.test import SimpleTestCase
 from PIL import Image
 from rest_framework.exceptions import ValidationError
 
-from ..services.images import process_image
+from ..services.images import MAX_ZOOM, SquareCrop, process_image
 
 # Pure image processing: no database needed, hence SimpleTestCase.
 
@@ -59,3 +59,53 @@ class ProcessImageTests(SimpleTestCase):
         upload = make_upload(fmt="PNG", mode="RGBA")
         out = open_result(process_image(upload, **LIMITS, output_format="JPEG"))
         self.assertEqual((out.format, out.mode), ("JPEG", "RGB"))
+
+
+def make_split_upload(size=(200, 100)) -> SimpleUploadedFile:
+    """Left half blue, right half red, so a crop's position shows in its colour."""
+    img = Image.new("RGB", size, "red")
+    img.paste("blue", (0, 0, size[0] // 2, size[1]))
+    buffer = BytesIO()
+    img.save(buffer, format="PNG")
+    return SimpleUploadedFile("split.png", buffer.getvalue())
+
+
+class SquareCropTests(SimpleTestCase):
+    def test_default_is_the_largest_centred_square(self):
+        self.assertEqual(SquareCrop().box(200, 100), (50, 0, 150, 100))
+        self.assertEqual(SquareCrop().box(100, 300), (0, 100, 100, 200))
+
+    def test_zoom_shrinks_the_square_around_the_centre(self):
+        self.assertEqual(SquareCrop(zoom=2).box(200, 100), (75, 25, 125, 75))
+
+    def test_square_is_kept_inside_the_image(self):
+        self.assertEqual(SquareCrop(center_x=0, center_y=0).box(200, 100), (0, 0, 100, 100))
+        self.assertEqual(SquareCrop(center_x=1, center_y=1, zoom=2).box(200, 100), (150, 50, 200, 100))
+
+    def test_zoom_is_capped(self):
+        self.assertEqual(SquareCrop(zoom=100).box(400, 400), SquareCrop(zoom=MAX_ZOOM).box(400, 400))
+
+
+class CroppedProcessImageTests(SimpleTestCase):
+    def assertColor(self, actual, expected, tolerance=8):
+        self.assertTrue(all(abs(a - e) <= tolerance for a, e in zip(actual, expected)), f"{actual} != {expected}")
+
+    def test_crop_keeps_the_chosen_square(self):
+        left = open_result(process_image(make_split_upload(), **LIMITS, crop=SquareCrop(center_x=0.25)))
+        right = open_result(process_image(make_split_upload(), **LIMITS, crop=SquareCrop(center_x=0.75)))
+        self.assertEqual(left.size, (100, 100))
+        # WEBP is lossy, so colours come back a shade off: compare with a tolerance
+        self.assertColor(left.convert("RGB").getpixel((50, 50)), (0, 0, 255))
+        self.assertColor(right.convert("RGB").getpixel((50, 50)), (255, 0, 0))
+
+    def test_cropped_square_is_still_shrunk_to_the_limit(self):
+        out = open_result(process_image(make_upload((3000, 2000)), **LIMITS, crop=SquareCrop()))
+        self.assertEqual(out.size, (512, 512))
+
+    def test_crop_applies_after_exif_rotation(self):
+        # Stored 200x100 but tagged "rotate 90", so it displays 100x200: the crop must fit that
+        exif = Image.Exif()
+        exif[ORIENTATION] = 6
+        upload = make_upload((200, 100), fmt="JPEG", exif=exif.tobytes())
+        out = open_result(process_image(upload, **LIMITS, crop=SquareCrop(center_y=0)))
+        self.assertEqual(out.size, (100, 100))

@@ -91,7 +91,7 @@ class UserProfileTests(APITestCase):
         self.user.refresh_from_db()
         first = Path(MEDIA, self.user.profile_picture.name)
         self.assertTrue(first.exists())
-        self.assertEqual(Image.open(first).size, (512, 256))
+        self.assertEqual(Image.open(first).size, (512, 512))  # avatars are always square
 
         res2 = self.client.put("/api/auth/me/picture/", {"image": self.make_image((1024, 512))}, format="multipart")
         self.assertEqual(res2.status_code, 200)
@@ -99,6 +99,31 @@ class UserProfileTests(APITestCase):
 
         self.assertFalse(first.exists())
         self.assertTrue(Path(MEDIA, self.user.profile_picture.name).exists())
+
+    def test_upload_keeps_the_framed_square(self):
+        self.login()
+        img = Image.new("RGB", (400, 200), "red")
+        img.paste("blue", (0, 0, 200, 200))  # left half blue
+        buffer = BytesIO()
+        img.save(buffer, format="PNG")
+        upload = SimpleUploadedFile("split.png", buffer.getvalue())
+
+        res = self.client.put(
+            "/api/auth/me/picture/", {"image": upload, "cropX": "0.25", "cropY": "0.5", "zoom": "2"}, format="multipart"
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        self.user.refresh_from_db()
+        saved = Image.open(Path(MEDIA, self.user.profile_picture.name)).convert("RGB")
+        self.assertEqual(saved.size, (100, 100))  # 200 / zoom 2
+        red, green, blue = saved.getpixel((50, 50))
+        self.assertTrue(blue > 240 and red < 15 and green < 15)  # blue, give or take WEBP's lossiness
+
+    def test_out_of_range_crop_is_rejected(self):
+        self.login()
+        for fields in ({"cropX": "1.5"}, {"cropY": "-0.1"}, {"zoom": "0.5"}, {"zoom": "10"}, {"cropX": "left"}):
+            with self.subTest(fields=fields):
+                res = self.client.put("/api/auth/me/picture/", {"image": self.make_image(), **fields}, format="multipart")
+                self.assertEqual(res.status_code, 400)
 
     def test_remove_profile_picture(self):
         self.login()
