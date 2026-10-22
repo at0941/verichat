@@ -27,16 +27,26 @@ class ReportCreateView(APIView):
 
 
 class MyReportsView(APIView):
-    """What the signed-in user has already reported, so the UI can show "Reported" (frontend hasReported).
+    """Whether the signed-in user has already reported one item (frontend hasReported).
 
-    GET /api/reports/mine/
-        [{targetType, targetId}, ...] for every report this user has made.
+    The report modal asks when it opens, and skips straight to its "already
+    reported" step instead of letting the user fill in a report the server
+    would refuse.
+
+    GET /api/reports/mine/?targetType=post&targetId=3
+        {"reported": true | false}. 400 if targetType isn't "post" or "comment"
+        or targetId isn't a positive whole number. An item that doesn't exist
+        is simply not reported.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        # TODO: request.user.reports, as {"targetType", "targetId"} pairs.
+        # TODO: read targetType and targetId from request.query_params; 400 if
+        # either is missing or invalid (targetType must be part of the check:
+        # post 3 and comment 3 are different items).
+        # TODO: return {"reported": request.user.reports.filter(post_id=...) or
+        # filter(comment_id=...) .exists()}.
         raise NotImplementedError
 
 
