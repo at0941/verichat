@@ -1,4 +1,9 @@
+from collections import defaultdict
+
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Max, Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
@@ -7,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..models import Report
-from ..serializers import ReportCreateSerializer
+from ..serializers import ReportCreateSerializer, ReportGroupSerializer, ReportSerializer, ReportStatusSerializer
 from ..serializers.report import ALREADY_REPORTED
 
 # Reporting is open to any signed-in user (FR-12). Everything under
@@ -131,25 +136,45 @@ class AdminReportListView(APIView):
     pagination_class = AdminReportPagination
 
     def get(self, request):
-        # TODO: validate ?status= against QUEUE_STATUSES (400 otherwise).
-        # TODO: build the list of reported items:
-        #   Report.objects.values("post_id", "comment_id")
-        #       .annotate(latest=Max("created_at"),
-        #                 latest_decision=Max("resolved_at"),
-        #                 pending=Count("pk", filter=Q(status=Report.Status.PENDING)),
-        #                 actioned=Count("pk", filter=Q(status=Report.Status.ACTIONED)))
-        #   then filter it by status using those counts:
-        #     PENDING -> pending > 0; RESOLVED -> pending == 0;
-        #     ACTIONED -> pending == 0 and actioned > 0; DISMISSED -> pending == 0 and actioned == 0.
-        # TODO: order the active queue (and no filter) by ("-latest", "-post_id", "-comment_id"), and the
-        #   history statuses by ("-latest_decision", "-post_id", "-comment_id"); the ids keep ties in a
-        #   fixed order so pages don't overlap.
-        # TODO: paginator = self.pagination_class(); page = paginator.paginate_queryset(items, request, view=self)
-        # TODO: fetch the Reports for just that page's targets in one query (Q(post_id__in=...) |
-        #   Q(comment_id__in=...)), with select_related("reporter", "resolved_by", "post__author",
-        #   "comment__author"), newest first; group them per target, keeping the page's order.
-        # TODO: return paginator.get_paginated_response(ReportGroupSerializer(groups, many=True).data).
-        raise NotImplementedError
+        status_filter = request.query_params.get("status")
+        if status_filter is not None and status_filter not in QUEUE_STATUSES:
+            raise ValidationError({"status": f"Choose one of: {', '.join(QUEUE_STATUSES)}."})
+
+        # One row per reported item, with what's needed to filter and order it
+        items = Report.objects.values("post_id", "comment_id").annotate(
+            latest=Max("created_at"),
+            latest_decision=Max("resolved_at"),
+            pending=Count("pk", filter=Q(status=Report.Status.PENDING)),
+            actioned=Count("pk", filter=Q(status=Report.Status.ACTIONED)),
+        )
+        if status_filter == "PENDING":
+            items = items.filter(pending__gt=0)
+        elif status_filter == "RESOLVED":
+            items = items.filter(pending=0)
+        elif status_filter == "ACTIONED":
+            items = items.filter(pending=0, actioned__gt=0)
+        elif status_filter == "DISMISSED":
+            items = items.filter(pending=0, actioned=0)
+
+        # The queue by latest report, history by latest decision; the ids keep ties in a fixed order
+        newest_first = "-latest" if status_filter in (None, "PENDING") else "-latest_decision"
+        items = items.order_by(newest_first, "-post_id", "-comment_id")
+
+        paginator = self.pagination_class()
+        page = paginator.paginate_queryset(items, request, view=self)
+
+        # All reports for just this page's items, in one query
+        post_ids = [item["post_id"] for item in page if item["post_id"]]
+        comment_ids = [item["comment_id"] for item in page if item["comment_id"]]
+        reports = Report.objects.filter(Q(post_id__in=post_ids) | Q(comment_id__in=comment_ids)).select_related(
+            "reporter", "resolved_by", "post__author", "comment__author"
+        )
+        grouped = defaultdict(list)
+        for report in reports:  # newest first, from Report.Meta.ordering
+            grouped[(report.post_id, report.comment_id)].append(report)
+        groups = [grouped[(item["post_id"], item["comment_id"])] for item in page]
+
+        return paginator.get_paginated_response(ReportGroupSerializer(groups, many=True).data)
 
 
 class AdminReportDetailView(APIView):
@@ -165,8 +190,17 @@ class AdminReportDetailView(APIView):
     permission_classes = [IsAdminUser]
 
     def patch(self, request, pk):
-        # TODO: get the report (404 if missing), validate with ReportStatusSerializer.
-        # TODO: for ACTIONED, update every PENDING report with the same post or comment;
-        # for DISMISSED, just this one. Set status, resolved_by=request.user, resolved_at=now.
-        # TODO: return the updated report serialized with ReportSerializer.
-        raise NotImplementedError
+        report = get_object_or_404(Report, pk=pk)
+        serializer = ReportStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        decision = serializer.validated_data["status"]
+
+        # Actioning settles every pending report on the item; dismissing is just this one.
+        # The report itself is always updated, so a past decision can be changed.
+        to_resolve = Q(pk=report.pk)
+        if decision == Report.Status.ACTIONED:
+            to_resolve |= Q(post_id=report.post_id, comment_id=report.comment_id, status=Report.Status.PENDING)
+        Report.objects.filter(to_resolve).update(status=decision, resolved_by=request.user, resolved_at=timezone.now())
+
+        report = Report.objects.select_related("reporter", "resolved_by", "post__author", "comment__author").get(pk=pk)
+        return Response(ReportSerializer(report).data)

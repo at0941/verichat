@@ -202,3 +202,144 @@ class ReportGroupSerializerTests(APITestCase):
     def test_nothing_decided_has_no_resolution(self):
         data = self.group("PENDING")
         self.assertEqual((data["resolvedAt"], data["resolvedBy"]), (None, None))
+
+
+class AdminReportTestCase(APITestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user("admin", "admin@example.com", "pw", is_staff=True)
+        self.users = [User.objects.create_user(f"user{i}", f"user{i}@example.com", "pw") for i in range(3)]
+        community = Community.objects.create(name="science")
+        self.author = self.users[0]
+        self.post_a = Post.objects.create(title="Post A", body="a", author=self.author, community=community)
+        self.post_b = Post.objects.create(title="Post B", body="b", author=self.author, community=community)
+        self.comment = Comment.objects.create(post=self.post_a, author=self.author, body="A comment")
+
+    def report(self, user, status="PENDING", age=timedelta(0), decided_age=None, **target):
+        report = Report.objects.create(reporter=user, reason="spam", status=status, **target)
+        updates = {"created_at": timezone.now() - age}
+        if decided_age is not None:
+            updates.update(resolved_by=self.admin, resolved_at=timezone.now() - decided_age)
+        Report.objects.filter(pk=report.pk).update(**updates)
+        return report
+
+
+class AdminReportListTests(AdminReportTestCase):
+    URL = "/api/admin/reports/"
+
+    def queue(self, **params):
+        self.client.force_authenticate(self.admin)
+        res = self.client.get(self.URL, params)
+        self.assertEqual(res.status_code, 200, res.data)
+        return res.data
+
+    def items(self, data):
+        return [(group["targetType"], group["targetId"]) for group in data["results"]]
+
+    def test_only_admins_can_see_the_queue(self):
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+        self.client.force_authenticate(self.users[1])
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+
+    def test_groups_reports_by_item_newest_first(self):
+        self.report(self.users[1], post=self.post_a, age=timedelta(hours=3))
+        self.report(self.users[2], post=self.post_a, age=timedelta(hours=1))
+        self.report(self.users[1], comment=self.comment, age=timedelta(hours=2))
+        data = self.queue()
+        self.assertEqual(data["count"], 2)  # items, not reports
+        self.assertEqual(self.items(data), [("post", self.post_a.pk), ("comment", self.comment.pk)])
+        self.assertEqual(data["results"][0]["reportCount"], 2)
+        self.assertEqual([r["reportedBy"] for r in data["results"][0]["reports"]], ["user2", "user1"])
+
+    def test_pages_hold_whole_items(self):
+        self.report(self.users[1], post=self.post_a, age=timedelta(hours=1))
+        self.report(self.users[2], post=self.post_a, age=timedelta(hours=1))
+        self.report(self.users[1], post=self.post_b, age=timedelta(hours=2))
+        first = self.queue(pageSize=1)
+        self.assertEqual((self.items(first), first["results"][0]["reportCount"]), ([("post", self.post_a.pk)], 2))
+        self.assertIsNotNone(first["next"])
+        second = self.queue(pageSize=1, page=2)
+        self.assertEqual(self.items(second), [("post", self.post_b.pk)])
+
+    def test_active_and_history_filters(self):
+        self.report(self.users[1], post=self.post_a)  # pending
+        self.report(self.users[1], post=self.post_b, status="ACTIONED", decided_age=timedelta(hours=1))
+        self.report(self.users[1], comment=self.comment, status="DISMISSED", decided_age=timedelta(hours=2))
+        self.assertEqual(self.items(self.queue(status="PENDING")), [("post", self.post_a.pk)])
+        self.assertEqual(
+            self.items(self.queue(status="RESOLVED")), [("post", self.post_b.pk), ("comment", self.comment.pk)]
+        )
+        self.assertEqual(self.items(self.queue(status="ACTIONED")), [("post", self.post_b.pk)])
+        self.assertEqual(self.items(self.queue(status="DISMISSED")), [("comment", self.comment.pk)])
+        self.assertEqual(self.queue()["count"], 3)
+
+    def test_reported_again_after_a_decision_is_back_in_the_queue_only(self):
+        self.report(self.users[1], post=self.post_a, status="DISMISSED", decided_age=timedelta(days=1))
+        self.report(self.users[2], post=self.post_a)
+        self.assertEqual(self.items(self.queue(status="PENDING")), [("post", self.post_a.pk)])
+        self.assertEqual(self.queue(status="RESOLVED")["results"], [])
+        self.assertEqual(self.queue(status="PENDING")["results"][0]["reportCount"], 2)  # with its history
+
+    def test_history_is_ordered_by_latest_decision(self):
+        # Post A was reported more recently, but post B was decided more recently
+        self.report(self.users[1], post=self.post_a, status="DISMISSED", age=timedelta(hours=1),
+                    decided_age=timedelta(hours=1))
+        self.report(self.users[1], post=self.post_b, status="DISMISSED", age=timedelta(days=2),
+                    decided_age=timedelta(minutes=5))
+        self.assertEqual(
+            self.items(self.queue(status="RESOLVED")), [("post", self.post_b.pk), ("post", self.post_a.pk)]
+        )
+
+    def test_unknown_status_is_rejected(self):
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.get(self.URL, {"status": "OPEN"}).status_code, 400)
+
+    def test_a_page_costs_a_fixed_number_of_queries(self):
+        for user in self.users:
+            self.report(user, post=self.post_a)
+            self.report(user, post=self.post_b)
+            self.report(user, comment=self.comment)
+        self.client.force_authenticate(self.admin)
+        with self.assertNumQueries(3):  # count, the page of items, their reports
+            self.client.get(self.URL)
+
+
+class AdminReportDetailTests(AdminReportTestCase):
+    def resolve(self, report, decision, user=None):
+        self.client.force_authenticate(user or self.admin)
+        return self.client.patch(f"/api/admin/reports/{report.pk}/", {"status": decision}, format="json")
+
+    def test_dismissing_resolves_just_that_report(self):
+        first = self.report(self.users[1], post=self.post_a)
+        second = self.report(self.users[2], post=self.post_a)
+        res = self.resolve(first, "DISMISSED")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual((res.data["status"], res.data["resolvedBy"]), ("DISMISSED", "admin"))
+        self.assertIsNotNone(res.data["resolvedAt"])
+        second.refresh_from_db()
+        self.assertEqual(second.status, "PENDING")
+
+    def test_actioning_resolves_every_pending_report_on_the_item(self):
+        first = self.report(self.users[1], post=self.post_a)
+        second = self.report(self.users[2], post=self.post_a)
+        earlier = self.report(self.users[0], post=self.post_a, status="DISMISSED", decided_age=timedelta(days=1))
+        elsewhere = self.report(self.users[1], post=self.post_b)
+        on_comment = self.report(self.users[1], comment=self.comment)
+        self.assertEqual(self.resolve(first, "ACTIONED").status_code, 200)
+        expected = [(second, "ACTIONED"), (earlier, "DISMISSED"), (elsewhere, "PENDING"), (on_comment, "PENDING")]
+        for report, status in expected:
+            report.refresh_from_db()
+            self.assertEqual(report.status, status, report)
+        second.refresh_from_db()
+        self.assertEqual(second.resolved_by, self.admin)
+
+    def test_a_past_decision_can_be_changed(self):
+        report = self.report(self.users[1], post=self.post_a, status="DISMISSED", decided_age=timedelta(days=1))
+        self.assertEqual(self.resolve(report, "ACTIONED").data["status"], "ACTIONED")
+
+    def test_rejects_bad_requests(self):
+        report = self.report(self.users[1], post=self.post_a)
+        self.assertEqual(self.resolve(report, "PENDING").status_code, 400)
+        self.assertEqual(self.resolve(report, "DISMISSED", user=self.users[1]).status_code, 403)
+        self.client.force_authenticate(self.admin)
+        res = self.client.patch("/api/admin/reports/99999/", {"status": "DISMISSED"}, format="json")
+        self.assertEqual(res.status_code, 404)
