@@ -4,6 +4,7 @@ from .comment import Comment, CommentVote
 from .community import Community, CommunityMembership
 from .fact_check import FactCheck
 from .post import Post
+from .report import Report
 from .user import User
 from .vote import PostVote
 
@@ -16,6 +17,7 @@ __all__ = [
     "FactCheck",
     "Post",
     "PostVote",
+    "Report",
     "User",
     "hash_token",
 ]

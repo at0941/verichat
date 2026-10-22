@@ -3,9 +3,12 @@ from .comments import CommentDetailView, CommentVoteView, PostCommentListView
 from .communities import CommunityDetailView, CommunityListView
 from .fact_checks import FactCheckDetailView, FactCheckListView
 from .posts import PostDetailView, PostListView, PostVoteView
+from .reports import AdminReportDetailView, AdminReportListView, MyReportsView, ReportCreateView
 from .users import ProfilePictureView, UserDetailView
 
 __all__ = [
+    "AdminReportDetailView",
+    "AdminReportListView",
     "CommentDetailView",
     "CommentVoteView",
     "CommunityDetailView",
@@ -17,11 +20,13 @@ __all__ = [
     "LogoutAllView",
     "LogoutView",
     "MeView",
+    "MyReportsView",
     "PostDetailView",
     "PostCommentListView",
     "PostListView",
     "PostVoteView",
     "ProfilePictureView",
     "RegisterView",
+    "ReportCreateView",
     "UserDetailView",
 ]
