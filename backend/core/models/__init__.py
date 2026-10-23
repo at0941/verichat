@@ -5,7 +5,7 @@ from .community import Community, CommunityMembership
 from .fact_check import FactCheck
 from .post import Post
 from .user import User
-from .vote import PostVote
+from .vote import PostVote, PostVoteHistory
 
 __all__ = [
     "AuthToken",
@@ -16,6 +16,7 @@ __all__ = [
     "FactCheck",
     "Post",
     "PostVote",
+    "PostVoteHistory",
     "User",
     "hash_token",
 ]

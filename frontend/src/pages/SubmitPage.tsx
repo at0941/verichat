@@ -75,6 +75,7 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
 
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (!title.trim()) { setError("Title is required."); return; }

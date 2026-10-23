@@ -32,6 +32,7 @@ export async function searchContent(query: string): Promise<SearchResults> {
     fetchCommunities(),
     fetchPostPage({ sort: "top", query: terms.join(" ") }, 1, undefined, SEARCH_POST_LIMIT),
   ]);
+  if (page.error) throw new Error(page.error.message);
   const communities = rank(allCommunities, terms, (c) => [c.name, c.description]);
   const posts = rank(page.data?.posts ?? [], terms, (p) => [
     p.title,

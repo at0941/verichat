@@ -43,6 +43,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const toast = useToast();
   const [profile, setProfile] = useState<User | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [postsError, setPostsError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
 
@@ -66,11 +67,13 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const isOwn = currentUser?.id === userId;
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     Promise.all([
       fetchUser(userId),
       fetchPostPage({ sort: "new", authorId: userId }, 1, undefined, PROFILE_POST_LIMIT),
     ]).then(([u, page]) => {
+      if (cancelled) return;
       setProfile(u);
       if (u) {
         setDisplayName(u.displayName ?? "");
@@ -79,8 +82,10 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
         setAvatarImage(u.avatarImage ?? "");
       }
       setPosts(page.data?.posts ?? []);
+      setPostsError(page.error?.message ?? null);
       setLoading(false);
     });
+    return () => { cancelled = true; };
   }, [userId]);
 
   // Release the preview's object URL when leaving the page.
@@ -548,7 +553,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
         </h2>
         {posts.length === 0 ? (
           <div style={{ textAlign: "center", padding: "32px", color: "#6b6b78", background: "var(--card)", border: "1px solid var(--border)", borderRadius: "8px" }}>
-            <p style={{ fontSize: "13px", margin: 0 }}>No posts yet.</p>
+            <p role={postsError ? "alert" : undefined} style={{ fontSize: "13px", margin: 0 }}>{postsError ?? "No posts yet."}</p>
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>

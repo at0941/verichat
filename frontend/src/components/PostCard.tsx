@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useToast } from "./Toast";
 import type { Post, Page } from "../types";
 import FactCheckBadge from "./FactCheckBadge";
 import VoteButtons from "./VoteButtons";
@@ -17,6 +18,7 @@ interface Props {
 }
 
 export default function PostCard({ post, onNavigate, onAuthRequired, compact = true, onPostChange }: Props) {
+  const toast = useToast();
   const { user } = useAuth();
   const { castVote, updatePost } = usePosts();
   const [shareLabel, setShareLabel] = useState("share");
@@ -35,6 +37,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
   async function handleVote(vote: 1 | -1 | 0) {
     const totals = await castVote(post.id, vote);
     if (totals) onPostChange?.({ ...post, ...totals });
+    else toast.show("Couldn't save your vote. Please try again.", "error");
   }
 
   async function handleRemove() {
@@ -43,6 +46,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
     setModerating(true);
     const result = await removePost(post.id);
     if (!result.error) applyChange({ ...post, removed: true, removedAt: new Date().toISOString() });
+    else toast.show(result.error.message, "error");
     setModerating(false);
   }
 
@@ -51,6 +55,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
     setModerating(true);
     const result = await restorePost(post.id);
     if (!result.error) applyChange({ ...post, removed: false, removedAt: undefined });
+    else toast.show(result.error.message, "error");
     setModerating(false);
   }
 
@@ -88,7 +93,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
           <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
         </svg>
         <span style={{ fontSize: "13px", color: "#6b6b78", fontStyle: "italic", fontFamily: "Inter, sans-serif" }}>
-          [ removed by moderator ]
+          [ removed ]
         </span>
         {post.removedAt && (
           <span style={{ fontSize: "10px", color: "#4a4a52", fontFamily: "JetBrains Mono, monospace" }}>
@@ -225,6 +230,10 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
           <p style={{ fontSize: "14px", color: "#c0c0cc", margin: "10px 0 0", lineHeight: 1.7 }}>
             {unescapeHtml(post.body)}
           </p>
+        )}
+
+        {post.url && /^https?:\/\//i.test(post.url) && (
+          <a href={post.url} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: "anywhere" }}>{post.url}</a>
         )}
 
         {/* Action row */}

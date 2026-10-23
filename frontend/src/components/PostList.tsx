@@ -39,7 +39,7 @@ export default function PostList({
 
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasMore || loading || !onLoadMore) return;
+    if (!el || !hasMore || loading || loadingMore || error || !onLoadMore) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) onLoadMore();
@@ -48,7 +48,7 @@ export default function PostList({
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasMore, loading, onLoadMore, posts.length]);
+  }, [hasMore, loading, loadingMore, error, onLoadMore, posts.length]);
 
   if (loading && posts.length === 0) {
     return (
@@ -94,7 +94,10 @@ export default function PostList({
       {hasMore && <div ref={sentinel} aria-hidden="true" />}
       {loadingMore && <SkeletonCard />}
       {error && !loadingMore && (
-        <p style={{ fontSize: "13px", color: "#6b6b78", textAlign: "center", margin: "8px 0" }}>{error}</p>
+        <div role="alert" style={{ fontSize: "13px", color: "#6b6b78", textAlign: "center", margin: "8px 0" }}>
+          <p>{error}</p>
+          {hasMore && onLoadMore && <button type="button" onClick={onLoadMore}>Retry loading posts</button>}
+        </div>
       )}
     </div>
   );

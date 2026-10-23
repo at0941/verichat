@@ -33,7 +33,8 @@ export function toComment(api: ApiComment): Comment {
 /** A post's whole thread, oldest first. Empty if it can't be fetched. */
 export async function fetchComments(postId: string): Promise<Comment[]> {
   const result = await apiFetch<ApiComment[]>(`/api/posts/${encodeURIComponent(postId)}/comments/`);
-  return result.data ? result.data.map(toComment) : [];
+  if (result.error) throw new Error(result.error.message);
+  return result.data.map(toComment);
 }
 
 /** Comment on a post as the signed-in user, or reply to `parentId`. */

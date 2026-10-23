@@ -2,6 +2,8 @@ from rest_framework import serializers
 
 from ..models import Comment
 
+MAX_COMMENT_DEPTH = 32
+
 
 class CommentSerializer(serializers.ModelSerializer):
     """A comment in a post's thread, in the shape of the frontend's Comment type.
@@ -78,6 +80,13 @@ class CommentCreateSerializer(serializers.ModelSerializer):
             # A reply must stay in its own thread, and a removed comment can't gather new replies
             if parent.post_id != self.context["post"].pk or parent.removed:
                 raise serializers.ValidationError({"parentId": "The comment you're replying to doesn't exist."})
+            ancestor = parent
+            depth = 1
+            while ancestor.parent_id is not None:
+                depth += 1
+                if depth >= MAX_COMMENT_DEPTH:
+                    raise serializers.ValidationError({"parentId": "This thread has reached its maximum reply depth."})
+                ancestor = ancestor.parent
         return attrs
 
 

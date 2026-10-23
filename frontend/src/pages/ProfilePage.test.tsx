@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import ProfilePage from "./ProfilePage"
 
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   upload: vi.fn(),
   setUser: vi.fn(),
+  page: vi.fn(),
 }))
 const user = {
   id: "1",
@@ -21,14 +22,17 @@ vi.mock("../context/AuthContext", () => ({
 }))
 vi.mock("../services/api", () => ({
   fetchUser: async () => user,
-  fetchPosts: async () => [],
 }))
+vi.mock("../services/posts", () => ({ fetchPostPage: mocks.page }))
 vi.mock("../services/users", () => ({
   updateProfile: mocks.update,
   uploadProfilePicture: mocks.upload,
   removeProfilePicture: vi.fn(),
 }))
 
+beforeEach(() => {
+  mocks.page.mockResolvedValue({ data: { posts: [] }, error: null })
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -36,6 +40,19 @@ afterEach(() => {
 })
 
 describe("profile picture saving", () => {
+  it("reports profile post loading errors instead of claiming there are no posts", async () => {
+    mocks.page.mockResolvedValue({
+      data: null,
+      error: { message: "Posts unavailable" },
+    })
+    render(
+      <ProfilePage userId="1" onNavigate={vi.fn()} onAuthRequired={vi.fn()} />,
+    )
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Posts unavailable",
+    )
+    expect(screen.queryByText("No posts yet.")).toBeNull()
+  })
   it("prevents submission before decoding and lets the user cancel a failed image", async () => {
     let image: { onerror?: () => void }
     vi.stubGlobal(

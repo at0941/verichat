@@ -12,6 +12,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.utils.urls import replace_query_param
 
 from ..models import Post, PostVote
 from ..serializers import PostCreateSerializer, PostSerializer, PostVoteSerializer
@@ -50,8 +51,7 @@ class PostListView(APIView):
         the next page. The first request omits `asOf`; the server uses the
         current time and returns it, and the client sends it back on every
         later page of that browse so the order doesn't shift between pages.
-        Build later requests from the page number and `asOf` rather than
-        following `next`, which only carries `asOf` if the request did.
+        The `next` and `previous` links carry the same `asOf` automatically.
     POST /api/posts/  {title, body, url?, communityId}
         Create a post in a community as the signed-in user and queue a
         fact-check for it (FR-15); responds 201 with the new post. It starts
@@ -77,7 +77,7 @@ class PostListView(APIView):
         for param, field in (("community", "community_id"), ("author", "author_id")):
             value = params.get(param)
             if value:
-                if not value.isdigit():
+                if not value.isascii() or not value.isdecimal() or len(value) > 19 or not 0 < int(value) <= 2**63 - 1:
                     raise ValidationError({param: f"Give a {param} id, e.g. ?{param}=3."})
                 posts = posts.filter(**{field: int(value)})
         for term in params.get("q", "").split()[:MAX_SEARCH_TERMS]:
@@ -93,6 +93,9 @@ class PostListView(APIView):
         page = paginator.paginate_queryset(posts, request, view=self)
         response = paginator.get_paginated_response(PostSerializer(page, many=True).data)
         response.data["asOf"] = as_of.astimezone(dt_timezone.utc).isoformat().replace("+00:00", "Z")
+        for link in ("next", "previous"):
+            if response.data[link]:
+                response.data[link] = replace_query_param(response.data[link], "asOf", response.data["asOf"])
         return response
 
     def get_throttles(self):
@@ -109,7 +112,8 @@ class PostListView(APIView):
         # All or nothing: a post never exists without its queued check.
         with transaction.atomic():
             post = serializer.save(author=request.user)
-            post.fact_check = factcheck_queue.enqueue(post.title, post.body, requested_by=request.user)
+            check_body = "\n\n".join(part for part in (post.body, post.url) if part)
+            post.fact_check = factcheck_queue.enqueue(post.title, check_body, requested_by=request.user)
             post.save(update_fields=["fact_check"])
 
         # Re-read for the annotated fields PostSerializer shows (vote totals, own vote).
@@ -142,8 +146,9 @@ class PostDetailView(APIView):
         post = get_object_or_404(posts, pk=pk)
         return Response(PostSerializer(post).data)
 
+    @transaction.atomic
     def delete(self, request, pk):
-        post = get_object_or_404(Post, pk=pk, removed=False)
+        post = get_object_or_404(Post.objects.select_for_update(), pk=pk, removed=False)
         if post.author_id != request.user.id and not request.user.is_staff:
             raise PermissionDenied("Only the post's author or an admin can remove it.")
         post.removed = True
@@ -175,16 +180,19 @@ class PostVoteView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request, pk):
         serializer = PostVoteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         direction = serializer.validated_data["direction"]
-        post = get_object_or_404(Post, pk=pk, removed=False)
+        post = get_object_or_404(Post.objects.select_for_update(), pk=pk, removed=False)
 
         if direction == 0:
             PostVote.objects.filter(user=request.user, post=post).delete()
         else:
-            PostVote.objects.update_or_create(user=request.user, post=post, defaults={"value": direction})
+            previous = PostVote.objects.filter(user=request.user, post=post).first()
+            if previous is None or previous.value != direction:
+                PostVote.objects.update_or_create(user=request.user, post=post, defaults={"value": direction})
 
         totals = Post.objects.with_feed_fields(request.user).values("upvotes", "downvotes", "user_vote").get(pk=pk)
         return Response(
@@ -197,9 +205,18 @@ def _parse_as_of(raw: str | None) -> datetime:
     if not raw:
         return timezone.now()
     # An unencoded "+00:00" offset arrives as " 00:00", since "+" means space in a query string.
-    as_of = parse_datetime(raw.replace(" ", "+"))
+    try:
+        as_of = parse_datetime(raw.replace(" ", "+"))
+    except (ValueError, OverflowError):
+        as_of = None
     if as_of is None:
         raise ValidationError({"asOf": "Send back the asOf value from the first page, e.g. 2026-10-22T03:03:11Z."})
     if timezone.is_naive(as_of):
         as_of = timezone.make_aware(as_of, dt_timezone.utc)
+    try:
+        as_of = as_of.astimezone(dt_timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValidationError({"asOf": "Send a valid UTC timestamp."}) from None
+    if as_of > timezone.now():
+        raise ValidationError({"asOf": "asOf must not be in the future."})
     return as_of
