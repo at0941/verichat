@@ -142,6 +142,32 @@ class UserProfileTests(APITestCase):
         # Removing again when there is no picture is still a success.
         self.assertEqual(self.client.delete("/api/auth/me/picture/").status_code, 204)
 
+    def test_invalid_upload_preserves_existing_picture(self):
+        self.login()
+        self.client.put("/api/auth/me/picture/", {"image": self.make_image()}, format="multipart")
+        self.user.refresh_from_db()
+        original_name = self.user.profile_picture.name
+        original = Path(MEDIA, original_name).read_bytes()
+        cases = [
+            {"image": SimpleUploadedFile("bad.png", b"not an image")},
+            *({"image": self.make_image(), field: value}
+              for field in ("cropX", "cropY", "zoom")
+              for value in ("NaN", "Infinity", "-Infinity", "", "wrong")),
+        ]
+        for fields in cases:
+            with self.subTest(fields={key: value for key, value in fields.items() if key != "image"}):
+                res = self.client.put("/api/auth/me/picture/", fields, format="multipart")
+                self.assertEqual(res.status_code, 400)
+                self.user.refresh_from_db()
+                self.assertEqual(self.user.profile_picture.name, original_name)
+                self.assertEqual(Path(MEDIA, original_name).read_bytes(), original)
+
+    def test_picture_changes_require_authentication(self):
+        self.assertEqual(self.client.put(
+            "/api/auth/me/picture/", {"image": self.make_image()}, format="multipart"
+        ).status_code, 401)
+        self.assertEqual(self.client.delete("/api/auth/me/picture/").status_code, 401)
+
     @skip("TODO: enable once services.users.calculate_karma is implemented")
     def test_karma_reflects_votes(self):
         pass

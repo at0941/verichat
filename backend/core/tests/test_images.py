@@ -85,6 +85,20 @@ class SquareCropTests(SimpleTestCase):
     def test_zoom_is_capped(self):
         self.assertEqual(SquareCrop(zoom=100).box(400, 400), SquareCrop(zoom=MAX_ZOOM).box(400, 400))
 
+    def test_tiny_and_odd_images_use_integer_source_pixels(self):
+        self.assertEqual(SquareCrop(zoom=4).box(1, 1), (0, 0, 1, 1))
+        self.assertEqual(SquareCrop(zoom=2).box(9, 5), (4, 2, 6, 4))
+
+    def test_crop_boxes_remain_square_and_inside_all_image_shapes(self):
+        for width, height in ((1, 1), (2, 100), (100, 2), (101, 101), (60000, 200)):
+            for zoom in (1, 1.01, 2, 4):
+                for x, y in ((0, 0), (1, 1), (0.5, 0.5)):
+                    with self.subTest(size=(width, height), zoom=zoom, center=(x, y)):
+                        left, top, right, bottom = SquareCrop(x, y, zoom).box(width, height)
+                        self.assertTrue(0 <= left < right <= width)
+                        self.assertTrue(0 <= top < bottom <= height)
+                        self.assertEqual(right - left, bottom - top)
+
 
 class CroppedProcessImageTests(SimpleTestCase):
     def assertColor(self, actual, expected, tolerance=8):

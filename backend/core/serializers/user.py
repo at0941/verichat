@@ -1,3 +1,5 @@
+import math
+
 from rest_framework import serializers
 
 from ..models import User
@@ -46,6 +48,19 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
         fields = ["displayName", "bio", "avatarColor"]
 
 
+class CropFloatField(serializers.FloatField):
+    def get_value(self, dictionary):
+        # Multipart HTML parsing otherwise treats an explicit blank as omitted,
+        # silently replacing invalid framing with the default crop.
+        return dictionary.get(self.field_name, serializers.empty)
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        if not math.isfinite(value):
+            self.fail("invalid")
+        return value
+
+
 class ProfilePictureSerializer(serializers.Serializer):
     """Upload payload for a new profile picture (FR-05): the image, plus how to frame it.
 
@@ -55,9 +70,9 @@ class ProfilePictureSerializer(serializers.Serializer):
     """
 
     image = serializers.ImageField()
-    cropX = serializers.FloatField(min_value=0, max_value=1, default=0.5)
-    cropY = serializers.FloatField(min_value=0, max_value=1, default=0.5)
-    zoom = serializers.FloatField(min_value=1, max_value=MAX_ZOOM, default=1)
+    cropX = CropFloatField(min_value=0, max_value=1, default=0.5)
+    cropY = CropFloatField(min_value=0, max_value=1, default=0.5)
+    zoom = CropFloatField(min_value=1, max_value=MAX_ZOOM, default=1)
 
     def to_crop(self) -> SquareCrop:
         data = self.validated_data

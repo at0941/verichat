@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react"
 
 /**
  * Framing for a profile picture, in the shape PUT /api/auth/me/picture/ takes:
@@ -6,65 +13,89 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
  * height, and a zoom from 1 (the largest square that fits) to MAX_ZOOM.
  */
 export interface AvatarCrop {
-  cropX: number;
-  cropY: number;
-  zoom: number;
+  cropX: number
+  cropY: number
+  zoom: number
 }
 
 export interface ImageSize {
-  width: number;
-  height: number;
+  width: number
+  height: number
 }
 
-export const DEFAULT_CROP: AvatarCrop = { cropX: 0.5, cropY: 0.5, zoom: 1 };
-export const MAX_ZOOM = 4; // matches core/services/images.py
+export const DEFAULT_CROP: AvatarCrop = { cropX: 0.5, cropY: 0.5, zoom: 1 }
+export const MAX_ZOOM = 4 // matches core/services/images.py
 
-const KEYBOARD_STEP = 0.02; // fraction of the image an arrow key moves the frame
+const KEYBOARD_STEP = 0.02 // fraction of the image an arrow key moves the frame
+
+// Match Python's round(), including half-to-even ties, when choosing source pixels.
+function roundPixel(value: number): number {
+  const floor = Math.floor(value)
+  return value - floor === 0.5 ? floor + (floor % 2) : Math.round(value)
+}
+
+function cropSide(size: ImageSize, zoom: number): number {
+  return Math.max(1, roundPixel(Math.min(size.width, size.height) / zoom))
+}
 
 /** Keep the crop square inside the image, as the backend does. */
 function clampCrop(crop: AvatarCrop, size: ImageSize): AvatarCrop {
-  const zoom = Math.min(Math.max(crop.zoom, 1), MAX_ZOOM);
-  const side = Math.min(size.width, size.height) / zoom;
-  const halfX = side / 2 / size.width;
-  const halfY = side / 2 / size.height;
+  const zoom = Math.min(Math.max(crop.zoom, 1), MAX_ZOOM)
+  const side = cropSide(size, zoom)
+  const halfX = side / 2 / size.width
+  const halfY = side / 2 / size.height
   return {
     zoom,
     cropX: Math.min(Math.max(crop.cropX, halfX), 1 - halfX),
     cropY: Math.min(Math.max(crop.cropY, halfY), 1 - halfY),
-  };
+  }
 }
 
 /** Where to draw the image so that the crop square exactly fills a `box`-pixel circle. */
 function layout(box: number, size: ImageSize, crop: AvatarCrop) {
-  const side = Math.min(size.width, size.height) / crop.zoom;
-  const scale = box / side; // screen pixels per image pixel
+  const side = cropSide(size, crop.zoom)
+  const scale = box / side // screen pixels per image pixel
+  const left = Math.min(
+    Math.max(roundPixel(crop.cropX * size.width - side / 2), 0),
+    size.width - side,
+  )
+  const top = Math.min(
+    Math.max(roundPixel(crop.cropY * size.height - side / 2), 0),
+    size.height - side,
+  )
   return {
     scale,
     width: size.width * scale,
     height: size.height * scale,
-    left: box / 2 - crop.cropX * size.width * scale,
-    top: box / 2 - crop.cropY * size.height * scale,
-  };
+    left: -left * scale,
+    top: -top * scale,
+  }
 }
 
 /** Background styles that show `src` framed by `crop` in a `box`-pixel square, for small previews. */
-export function croppedBackground(src: string, box: number, size: ImageSize, crop: AvatarCrop): CSSProperties {
-  const l = layout(box, size, crop);
+export function croppedBackground(
+  src: string,
+  box: number,
+  size: ImageSize,
+  crop: AvatarCrop,
+): CSSProperties {
+  const l = layout(box, size, crop)
   return {
     backgroundImage: `url(${src})`,
     backgroundSize: `${l.width}px ${l.height}px`,
     backgroundPosition: `${l.left}px ${l.top}px`,
     backgroundRepeat: "no-repeat",
-  };
+  }
 }
 
 interface Props {
-  src: string;
-  crop: AvatarCrop;
-  onChange: (crop: AvatarCrop) => void;
+  src: string
+  crop: AvatarCrop
+  onChange: (crop: AvatarCrop) => void
   /** Called once the image's real size is known, for previews elsewhere. */
-  onImageSize?: (size: ImageSize) => void;
-  size?: number;
+  onImageSize?: (size: ImageSize) => void
+  onImageError?: () => void
+  size?: number
 }
 
 /**
@@ -72,44 +103,82 @@ interface Props {
  * avatar will contain; arrow keys move the frame too. (No scroll-wheel zoom:
  * React's wheel listener can't stop the page scrolling at the same time.)
  */
-export default function AvatarCropper({ src, crop, onChange, onImageSize, size = 200 }: Props) {
-  const [imageSize, setImageSize] = useState<ImageSize | null>(null);
-  const drag = useRef<{ x: number; y: number; crop: AvatarCrop } | null>(null);
+export default function AvatarCropper({
+  src,
+  crop,
+  onChange,
+  onImageSize,
+  onImageError,
+  size = 200,
+}: Props) {
+  const [loaded, setLoaded] = useState<{
+    src: string
+    size: ImageSize
+  } | null>(null)
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const imageSize = loaded?.src === src ? loaded.size : null
+  const drag = useRef<{
+    x: number
+    y: number
+    crop: AvatarCrop
+  } | null>(null)
 
   useEffect(() => {
-    setImageSize(null);
-    const img = new Image();
+    setLoaded(null)
+    setFailedSrc(null)
+    drag.current = null
+    const img = new Image()
     img.onload = () => {
-      const measured = { width: img.naturalWidth, height: img.naturalHeight };
-      setImageSize(measured);
-      onImageSize?.(measured);
-    };
-    img.src = src;
+      const measured = { width: img.naturalWidth, height: img.naturalHeight }
+      setLoaded({ src, size: measured })
+      onImageSize?.(measured)
+    }
+    img.onerror = () => {
+      setFailedSrc(src)
+      onImageError?.()
+    }
+    img.src = src
+    return () => {
+      img.onload = null
+      img.onerror = null
+    }
     // onImageSize is a callback from the parent; re-measure only when the image changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src]);
+  }, [src])
 
+  if (failedSrc === src) {
+    return (
+      <p role="alert">This image could not be loaded. Choose another image.</p>
+    )
+  }
   if (!imageSize) {
-    return <div style={{ ...frameStyle(size), background: "var(--secondary)" }} aria-busy="true" />;
+    return (
+      <div
+        style={{ ...frameStyle(size), background: "var(--secondary)" }}
+        aria-busy="true"
+      />
+    )
   }
 
-  const l = layout(size, imageSize, crop);
-  const update = (next: AvatarCrop) => onChange(clampCrop(next, imageSize));
+  const l = layout(size, imageSize, crop)
+  const update = (next: AvatarCrop) => onChange(clampCrop(next, imageSize))
 
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { x: e.clientX, y: e.clientY, crop };
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = { x: e.clientX, y: e.clientY, crop }
   }
 
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (!drag.current || !imageSize) return;
-    const start = drag.current;
+    if (!drag.current || !imageSize) return
+    const start = drag.current
     // Dragging the picture right moves the frame left over it
     update({
       ...start.crop,
-      cropX: start.crop.cropX - (e.clientX - start.x) / (l.scale * imageSize.width),
-      cropY: start.crop.cropY - (e.clientY - start.y) / (l.scale * imageSize.height),
-    });
+      cropX:
+        start.crop.cropX - (e.clientX - start.x) / (l.scale * imageSize.width),
+      cropY:
+        start.crop.cropY - (e.clientY - start.y) / (l.scale * imageSize.height),
+    })
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
@@ -118,15 +187,26 @@ export default function AvatarCropper({ src, crop, onChange, onImageSize, size =
       ArrowRight: [1, 0],
       ArrowUp: [0, -1],
       ArrowDown: [0, 1],
-    };
-    const move = moves[e.key];
-    if (!move) return;
-    e.preventDefault();
-    update({ ...crop, cropX: crop.cropX + move[0] * KEYBOARD_STEP, cropY: crop.cropY + move[1] * KEYBOARD_STEP });
+    }
+    const move = moves[e.key]
+    if (!move) return
+    e.preventDefault()
+    update({
+      ...crop,
+      cropX: crop.cropX + move[0] * KEYBOARD_STEP,
+      cropY: crop.cropY + move[1] * KEYBOARD_STEP,
+    })
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        gap: "10px",
+      }}
+    >
       <div
         role="application"
         aria-label="Profile picture framing. Drag or use the arrow keys to move the picture."
@@ -155,7 +235,16 @@ export default function AvatarCropper({ src, crop, onChange, onImageSize, size =
         />
       </div>
 
-      <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "11px", color: "#6b6b78", width: `${size}px` }}>
+      <label
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          fontSize: "11px",
+          color: "#6b6b78",
+          width: `${size}px`,
+        }}
+      >
         <span aria-hidden="true">−</span>
         <input
           type="range"
@@ -170,7 +259,7 @@ export default function AvatarCropper({ src, crop, onChange, onImageSize, size =
         <span aria-hidden="true">+</span>
       </label>
     </div>
-  );
+  )
 }
 
 function frameStyle(size: number): CSSProperties {
@@ -180,7 +269,7 @@ function frameStyle(size: number): CSSProperties {
     height: `${size}px`,
     borderRadius: "50%",
     overflow: "hidden",
-    border: "2px solid var(--border)",
+    outline: "2px solid var(--border)",
     flexShrink: 0,
-  };
+  }
 }

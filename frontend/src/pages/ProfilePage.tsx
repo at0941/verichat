@@ -59,6 +59,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const objectUrl = useRef<string | null>(null);
+  const avatarInput = useRef<HTMLInputElement | null>(null);
 
   const isOwn = currentUser?.id === userId;
 
@@ -109,7 +110,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
 
   async function handleSave(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!profile || saving) return;
+    if (!profile || saving || (avatarFile && !avatarSize)) return;
     setSaving(true);
     setError(null);
     setFieldErrors({});
@@ -323,6 +324,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
           ) : (
             /* Edit form */
             <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <fieldset disabled={saving} inert={saving} style={{ display: "contents" }}>
               <h2 style={{ fontFamily: "DM Serif Display, serif", fontSize: "18px", margin: 0 }}>
                 Edit profile
               </h2>
@@ -412,7 +414,9 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     {!avatarImage && (displayName?.[0] || profile.username[0]).toUpperCase()}
                   </div>
 
-                  <label
+                  <button
+                    type="button"
+                    onClick={() => avatarInput.current?.click()}
                     style={{
                       ...ghostBtn,
                       display: "inline-flex",
@@ -427,13 +431,14 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                       <line x1="12" y1="3" x2="12" y2="15" />
                     </svg>
                     Upload image
+                  </button>
                     <input
+                      ref={avatarInput}
                       type="file"
                       accept={AVATAR_TYPES.join(",")}
                       onChange={handleAvatarFileChange}
                       style={{ display: "none" }}
                     />
-                  </label>
 
                   {avatarImage && (
                     <button type="button" onClick={handleRemoveAvatar} style={ghostBtn}>
@@ -453,6 +458,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                       crop={avatarCrop}
                       onChange={setAvatarCrop}
                       onImageSize={setAvatarSize}
+                      onImageError={() => setAvatarSize(null)}
                     />
                   </div>
                 )}
@@ -520,10 +526,11 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 >
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }}>
+                <button type="submit" disabled={saving || !!(avatarFile && !avatarSize)} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }}>
                   {saving ? "Saving…" : "Save changes"}
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
         </div>
