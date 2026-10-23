@@ -21,8 +21,9 @@ from ..services.factcheck import (
 
 PASSWORD = "Correct-Horse-42"
 
-# The queue never calls a real API in tests: use FACT_CHECK_PROVIDER="mock"
-# (the default) or patch run_fact_check.
+# The queue never calls a real API in tests: patch run_fact_check. The mock
+# provider only replaces the model; evidence lookups would still use whatever
+# keys and web search settings are in backend/.env.
 
 
 class FactCheckEndpointTests(APITestCase):
@@ -315,6 +316,18 @@ class FactcheckCommandTests(APITestCase):
         job = FactCheck.objects.get()
         self.assertEqual((job.status, job.verdict, job.attempts), ("DONE", "DISPUTED", 1))
         self.assertIn("DONE DISPUTED 80", output)
+
+    def test_run_prints_each_source_with_its_rating_or_as_web(self):
+        claim = Claim("The Wall is visible from space.")
+        sources = [
+            Evidence(claim, "Snopes", "https://snopes.example/wall", "Visible from space?", "False"),
+            Evidence(claim, "nasa.gov", "https://nasa.gov/wall", "The Wall", kind=EvidenceKind.WEB),
+        ]
+        outcome = FactCheckOutcome(Verdict.DISPUTED, 80, "Rated false.", sources, [claim])
+        with patch(RUN, return_value=outcome):
+            output = self.call("The Wall", "Visible from space.", "--run")
+        self.assertIn("  - Snopes (False): https://snopes.example/wall", output)
+        self.assertIn("  - nasa.gov (web): https://nasa.gov/wall", output)
 
     def test_run_reuses_a_recent_result_without_rechecking(self):
         self.call("The Wall", "Visible.")

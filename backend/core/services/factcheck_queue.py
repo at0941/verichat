@@ -31,8 +31,6 @@ def enqueue(title: str, body: str, requested_by=None) -> FactCheck:
     Identical text reuses a job that is still queued or running, or one that
     finished within REUSE_WINDOW, instead of spending quota checking it again.
     FAILED jobs and older results are never reused, so the text gets a fresh check.
-
-    TODO: once Post exists, take the post instead and link it.
     """
     title, body = title.strip(), body.strip()
 
