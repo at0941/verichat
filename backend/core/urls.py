@@ -11,4 +11,6 @@ urlpatterns = [
     path("auth/me/", views.MeView.as_view()),
     path("auth/me/picture/", views.ProfilePictureView.as_view()),
     path("users/<int:pk>/", views.UserDetailView.as_view()),
+    path("factchecks/", views.FactCheckListView.as_view()),
+    path("factchecks/<int:pk>/", views.FactCheckDetailView.as_view()),
 ]
