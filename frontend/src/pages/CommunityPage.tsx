@@ -45,6 +45,18 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
     onNavigate({ name: "submit", communityId });
   }
 
+  const [membershipPending, setMembershipPending] = useState(false);
+
+  async function handleToggleMembership() {
+    if (!user) return onAuthRequired();
+    if (!community) return;
+    // TODO: setMembershipPending(true); call leaveCommunity(community.id) if community.isMember,
+    // else joinCommunity(community.id). On success, update this community in `communities`
+    // with the response's isMember and memberCount (setCommunities(prev => prev.map(...))), so
+    // the header, About card and sidebar all update. On error, show it (e.g. useToast().show(
+    // result.error.message, "error")). Finally setMembershipPending(false).
+  }
+
   if (communities && !community) {
     return (
       <div style={{ maxWidth: "720px", margin: "0 auto", padding: "64px 16px", textAlign: "center" }}>
@@ -79,7 +91,16 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
         All posts
       </button>
 
-      {community ? <CommunityHeader community={community} onCreatePost={handleCreatePost} /> : <HeaderSkeleton />}
+      {community ? (
+        <CommunityHeader
+          community={community}
+          onCreatePost={handleCreatePost}
+          onToggleMembership={handleToggleMembership}
+          membershipPending={membershipPending}
+        />
+      ) : (
+        <HeaderSkeleton />
+      )}
 
       <SortBar
         value={sort}
@@ -101,7 +122,17 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
   );
 }
 
-function CommunityHeader({ community, onCreatePost }: { community: Community; onCreatePost: () => void }) {
+function CommunityHeader({
+  community,
+  onCreatePost,
+  onToggleMembership,
+  membershipPending,
+}: {
+  community: Community;
+  onCreatePost: () => void;
+  onToggleMembership: () => void;
+  membershipPending: boolean;
+}) {
   return (
     <div
       style={{
@@ -130,13 +161,23 @@ function CommunityHeader({ community, onCreatePost }: { community: Community; on
             {formatNum(community.memberCount)} members
           </div>
         </div>
-        <button onClick={onCreatePost} style={primaryBtn}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-          Post here
-        </button>
+        <div style={{ display: "flex", gap: "8px" }}>
+          <button
+            onClick={onToggleMembership}
+            disabled={membershipPending}
+            aria-pressed={community.isMember}
+            style={{ ...(community.isMember ? ghostBtn : primaryBtn), opacity: membershipPending ? 0.6 : 1 }}
+          >
+            {community.isMember ? "Joined" : "Join"}
+          </button>
+          <button onClick={onCreatePost} style={community.isMember ? primaryBtn : ghostBtn}>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+            Post here
+          </button>
+        </div>
       </div>
       <p style={{ fontSize: "13px", color: "var(--secondary-foreground)", margin: 0, padding: "0 16px 14px" }}>
         {community.description}
@@ -241,6 +282,23 @@ const backBtn: CSSProperties = {
   marginBottom: "10px",
   padding: 0,
   fontFamily: "Inter, sans-serif",
+};
+
+// The secondary action: "Joined" once you're in, or "Post here" until you join
+const ghostBtn: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  padding: "7px 14px",
+  background: "transparent",
+  color: "var(--foreground)",
+  border: "1px solid var(--border)",
+  borderRadius: "6px",
+  cursor: "pointer",
+  fontSize: "13px",
+  fontWeight: 600,
+  fontFamily: "Inter, sans-serif",
+  whiteSpace: "nowrap",
 };
 
 const primaryBtn: CSSProperties = {

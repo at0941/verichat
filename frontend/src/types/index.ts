@@ -77,6 +77,8 @@ export interface Community {
   memberCount: number;
   createdAt: string;
   bannerColor: string;
+  /** Whether the signed-in user has joined; false (or absent) when signed out. */
+  isMember?: boolean;
 }
 
 export type SortOrder = "hot" | "new" | "top" | "rising";
@@ -178,6 +180,13 @@ export interface ApiCommunity {
   memberCount: number;
   bannerColor: string; // 6 hex digits without "#", or "" if unset
   createdAt: string;
+  isMember: boolean; // false until the backend annotates it (with_is_member)
+}
+
+/** What PUT / DELETE /api/communities/:id/membership/ respond with. */
+export interface ApiMembership {
+  isMember: boolean;
+  memberCount: number;
 }
 
 /** A fact-check badge as GET /api/factchecks/?ids= returns it (FactCheckSummarySerializer). */

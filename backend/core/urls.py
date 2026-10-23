@@ -21,4 +21,5 @@ urlpatterns = [
     path("comments/<int:pk>/vote/", views.CommentVoteView.as_view()),
     path("communities/", views.CommunityListView.as_view()),
     path("communities/<int:pk>/", views.CommunityDetailView.as_view()),
+    path("communities/<int:pk>/membership/", views.CommunityMembershipView.as_view()),
 ]

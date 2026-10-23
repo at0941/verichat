@@ -14,6 +14,15 @@ class CommunityQuerySet(models.QuerySet):
         """
         return self.annotate(member_count=Count("memberships"))
 
+    def with_is_member(self, user):
+        """Annotate each community with `is_member`: whether `user` has joined it.
+
+        TODO: annotate is_member=Exists(CommunityMembership.objects.filter(community=OuterRef("pk"),
+        user=user)) when `user` is authenticated, else Value(False). Exists keeps it one query
+        alongside with_member_count(), with no extra join to multiply the member count.
+        """
+        raise NotImplementedError
+
 
 class Community(models.Model):
     """A topic-based discussion space that posts belong to (FR-06, FR-07)."""
