@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import PostCard from "./PostCard";
 import type { Page, Post } from "../types";
 
@@ -7,14 +8,48 @@ interface Props {
   onNavigate: (page: Page) => void;
   onAuthRequired: () => void;
   emptyMessage: string;
+  /** Shown instead of the empty message when the posts couldn't be loaded. */
+  error?: string | null;
+  /** Infinite scroll: when there's more, onLoadMore is called as the end of the list comes into view. */
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
 }
+
+// Start fetching the next page this far before the user actually reaches the end.
+const PREFETCH_MARGIN = "600px";
 
 /**
  * Post feed with loading states. Skeletons only show when there is nothing to
  * display yet; when re-sorting, the current posts stay visible (dimmed) so the
  * page doesn't flash or jump.
  */
-export default function PostList({ posts, loading, onNavigate, onAuthRequired, emptyMessage }: Props) {
+export default function PostList({
+  posts,
+  loading,
+  onNavigate,
+  onAuthRequired,
+  emptyMessage,
+  error,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+}: Props) {
+  const sentinel = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasMore || loading || loadingMore || error || !onLoadMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting) onLoadMore();
+      },
+      { rootMargin: PREFETCH_MARGIN }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, error, onLoadMore, posts.length]);
+
   if (loading && posts.length === 0) {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: "10px" }} aria-busy="true">
@@ -37,7 +72,9 @@ export default function PostList({ posts, loading, onNavigate, onAuthRequired, e
           borderRadius: "8px",
         }}
       >
-        <p style={{ fontSize: "14px", margin: 0 }}>{emptyMessage}</p>
+        <p style={{ fontSize: "14px", margin: 0 }}>{error ?? emptyMessage}</p>
+        {hasMore && <div ref={sentinel} aria-hidden="true" />}
+        {hasMore && onLoadMore && <button type="button" disabled={loadingMore} onClick={onLoadMore}>Load more posts</button>}
       </div>
     );
   }
@@ -56,6 +93,14 @@ export default function PostList({ posts, loading, onNavigate, onAuthRequired, e
       {posts.map((post) => (
         <PostCard key={post.id} post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} />
       ))}
+      {hasMore && <div ref={sentinel} aria-hidden="true" />}
+      {loadingMore && <SkeletonCard />}
+      {error && !loadingMore && (
+        <div role="alert" style={{ fontSize: "13px", color: "#6b6b78", textAlign: "center", margin: "8px 0" }}>
+          <p>{error}</p>
+          {hasMore && onLoadMore && <button type="button" onClick={onLoadMore}>Retry loading posts</button>}
+        </div>
+      )}
     </div>
   );
 }

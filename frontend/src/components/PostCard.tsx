@@ -1,39 +1,61 @@
 import { useState } from "react";
+import { useToast } from "./Toast";
 import type { Post, Page } from "../types";
 import FactCheckBadge from "./FactCheckBadge";
 import VoteButtons from "./VoteButtons";
 import ReportModal from "./ReportModal";
 import { useAuth } from "../context/AuthContext";
 import { usePosts } from "../context/PostsContext";
-import { removePost, restorePost } from "../services/moderation";
+import { removePost, restorePost } from "../services/posts";
 
 interface Props {
   post: Post;
   onNavigate: (page: Page) => void;
   onAuthRequired: () => void;
   compact?: boolean;
+  /** Called with the updated post after a vote, removal or restore, for pages that hold their own copy. */
+  onPostChange?: (post: Post) => void;
 }
 
-export default function PostCard({ post, onNavigate, onAuthRequired, compact = true }: Props) {
+export default function PostCard({ post, onNavigate, onAuthRequired, compact = true, onPostChange }: Props) {
+  const toast = useToast();
   const { user } = useAuth();
   const { castVote, updatePost } = usePosts();
   const [shareLabel, setShareLabel] = useState("share");
   const [reporting, setReporting] = useState(false);
   const [moderating, setModerating] = useState(false);
 
-  async function handleAdminRemove() {
-    if (!user?.isAdmin) return;
+  // Authors may delete their own posts (FR-08); admins may remove any (FR-14).
+  const isAuthor = !!user && user.id === post.authorId;
+  const canRemove = isAuthor || !!user?.isAdmin;
+
+  function applyChange(next: Post) {
+    updatePost(next);
+    onPostChange?.(next);
+  }
+
+  async function handleVote(vote: 1 | -1 | 0) {
+    const totals = await castVote(post.id, vote);
+    if (totals) onPostChange?.({ ...post, ...totals });
+    else toast.show("Couldn't save your vote. Please try again.", "error");
+  }
+
+  async function handleRemove() {
+    if (!canRemove) return;
+    if (isAuthor && !user?.isAdmin && !window.confirm("Delete this post? This can't be undone.")) return;
     setModerating(true);
-    await removePost(post.id);
-    updatePost({ ...post, removed: true, removedAt: new Date().toISOString() });
+    const result = await removePost(post.id);
+    if (!result.error) applyChange({ ...post, removed: true, removedAt: new Date().toISOString() });
+    else toast.show(result.error.message, "error");
     setModerating(false);
   }
 
   async function handleAdminRestore() {
     if (!user?.isAdmin) return;
     setModerating(true);
-    await restorePost(post.id);
-    updatePost({ ...post, removed: false, removedAt: undefined });
+    const result = await restorePost(post.id);
+    if (!result.error) applyChange({ ...post, removed: false, removedAt: undefined });
+    else toast.show(result.error.message, "error");
     setModerating(false);
   }
 
@@ -71,7 +93,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
           <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/>
         </svg>
         <span style={{ fontSize: "13px", color: "#6b6b78", fontStyle: "italic", fontFamily: "Inter, sans-serif" }}>
-          [ removed by moderator ]
+          [ removed ]
         </span>
         {post.removedAt && (
           <span style={{ fontSize: "10px", color: "#4a4a52", fontFamily: "JetBrains Mono, monospace" }}>
@@ -120,7 +142,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
           upvotes={post.upvotes}
           downvotes={post.downvotes}
           userVote={post.userVote}
-          onVote={(v) => castVote(post.id, v)}
+          onVote={handleVote}
           requiresAuth={!user}
           onAuthRequired={onAuthRequired}
         />
@@ -210,6 +232,10 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
           </p>
         )}
 
+        {post.url && /^https?:\/\//i.test(post.url) && (
+          <a href={post.url} target="_blank" rel="noopener noreferrer" style={{ overflowWrap: "anywhere" }}>{post.url}</a>
+        )}
+
         {/* Action row */}
         <div style={{ display: "flex", alignItems: "center", gap: "4px", marginTop: "10px", flexWrap: "wrap" }}>
           <button onClick={() => onNavigate({ name: "post", postId: post.id })} style={actionStyle}>
@@ -243,12 +269,12 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
             report
           </button>
 
-          {user?.isAdmin && (
+          {canRemove && (
             <button
-              onClick={handleAdminRemove}
+              onClick={handleRemove}
               disabled={moderating}
               style={{ ...actionStyle, color: "#4a4a52" }}
-              title="Admin: remove post"
+              title={isAuthor ? "Delete your post" : "Admin: remove post"}
               onMouseEnter={(e) => (e.currentTarget.style.color = "#ef4444")}
               onMouseLeave={(e) => (e.currentTarget.style.color = "#4a4a52")}
             >
@@ -263,7 +289,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
                   <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/>
                 </svg>
               )}
-              remove
+              {isAuthor ? "delete" : "remove"}
             </button>
           )}
         </div>

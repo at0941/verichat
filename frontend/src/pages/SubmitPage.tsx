@@ -1,7 +1,7 @@
 import { useState, type SubmitEvent, useEffect } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
-import { fetchCommunities } from "../services/api";
+import { fetchCommunities } from "../services/communities";
 import type { Page, Community } from "../types";
 
 interface Props {
@@ -75,6 +75,7 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
 
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (submitting) return;
     setError(null);
 
     if (!title.trim()) { setError("Title is required."); return; }
@@ -91,14 +92,16 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
         communityId,
       });
       onNavigate({ name: "post", postId: post.id });
-    } catch {
-      setError("Failed to submit post. Please try again.");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "Failed to submit post. Please try again.");
       setSubmitting(false);
     }
   }
 
   const titleCount = title.length;
-  const titleMax = 300;
+  // Match the backend's Post limits (core/models/post.py).
+  const titleMax = 150;
+  const bodyMax = 800;
 
   return (
     <div style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
@@ -211,7 +214,7 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
           <label style={labelStyle}>Post body</label>
           <textarea
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={(e) => setBody(e.target.value.slice(0, bodyMax))}
             placeholder="Describe your post, share evidence, cite sources…"
             rows={6}
             style={{ ...inputStyle, resize: "vertical", lineHeight: 1.6 }}

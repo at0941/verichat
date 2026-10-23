@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchCommunities, searchContent, type SearchResults } from "../services/api";
+import { searchContent, type SearchResults } from "../services/api";
+import { fetchCommunities } from "../services/communities";
 import PostList from "../components/PostList";
 import SidebarLayout from "../components/SidebarLayout";
 import { CommunitiesCard, CommunityIcon, FactCheckCard, formatNum } from "../components/SidebarCards";
@@ -13,13 +14,20 @@ interface Props {
 
 export default function SearchPage({ query, onNavigate, onAuthRequired }: Props) {
   const [results, setResults] = useState<SearchResults | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [allCommunities, setAllCommunities] = useState<Community[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     setResults(null);
+    setError(null);
     searchContent(query).then((r) => {
       if (!cancelled) setResults(r);
+    }).catch(err => {
+      if (!cancelled) {
+        setError(err instanceof Error ? err.message : "Couldn't search posts.");
+        setResults({ communities: [], posts: [] });
+      }
     });
     return () => {
       cancelled = true;
@@ -90,6 +98,7 @@ export default function SearchPage({ query, onNavigate, onAuthRequired }: Props)
         <PostList
           posts={results?.posts ?? []}
           loading={!results}
+          error={error}
           onNavigate={onNavigate}
           onAuthRequired={onAuthRequired}
           emptyMessage={`No posts match “${query}”. Try fewer or different words.`}
