@@ -73,6 +73,8 @@ export default function PostList({
         }}
       >
         <p style={{ fontSize: "14px", margin: 0 }}>{error ?? emptyMessage}</p>
+        {hasMore && <div ref={sentinel} aria-hidden="true" />}
+        {hasMore && onLoadMore && <button type="button" disabled={loadingMore} onClick={onLoadMore}>Load more posts</button>}
       </div>
     );
   }

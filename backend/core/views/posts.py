@@ -73,7 +73,11 @@ class PostListView(APIView):
             raise ValidationError({"sort": f"Choose one of: {', '.join(SORTERS)}."})
         as_of = _parse_as_of(params.get("asOf"))
 
-        posts = Post.objects.filter(removed=False).select_related("community", "author")
+        # Keep a mid-browse removal's position in the page offsets, but never
+        # serialize its content. A fresh browse excludes it altogether.
+        posts = Post.objects.filter(
+            Q(removed=False) | Q(removed=True, removed_at__gt=as_of)
+        ).select_related("community", "author")
         for param, field in (("community", "community_id"), ("author", "author_id")):
             value = params.get(param)
             if value:
@@ -91,7 +95,7 @@ class PostListView(APIView):
 
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(posts, request, view=self)
-        response = paginator.get_paginated_response(PostSerializer(page, many=True).data)
+        response = paginator.get_paginated_response(PostSerializer([post for post in page if not post.removed], many=True).data)
         response.data["asOf"] = as_of.astimezone(dt_timezone.utc).isoformat().replace("+00:00", "Z")
         for link in ("next", "previous"):
             if response.data[link]:

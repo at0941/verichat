@@ -9,6 +9,32 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it("can continue past an empty page after its posts were removed", () => {
+  const observe = vi.fn()
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe = observe
+      disconnect = vi.fn()
+    },
+  )
+  const onLoadMore = vi.fn()
+  render(
+    <PostList
+      posts={[]}
+      loading={false}
+      hasMore
+      onLoadMore={onLoadMore}
+      onNavigate={vi.fn()}
+      onAuthRequired={vi.fn()}
+      emptyMessage="Empty"
+    />,
+  )
+  expect(observe).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole("button", { name: "Load more posts" }))
+  expect(onLoadMore).toHaveBeenCalledOnce()
+})
+
 it("re-arms infinite scroll after a duplicate-only page, and requires retry after errors", () => {
   const callbacks: IntersectionObserverCallback[] = []
   const disconnect = vi.fn()

@@ -18,6 +18,19 @@ from ..services.factcheck_queue import enqueue
 
 
 class PaginationRegressionTests(PostApiTestCase):
+    def test_removing_a_previously_shown_post_does_not_skip_the_next_page(self):
+        for i in range(3):
+            self.make_post(f"post {i}", age=timedelta(hours=3 - i))
+        first = self.feed(sort="new", pageSize=1)
+        self.client.force_authenticate(self.alice)
+        self.client.delete(f"/api/posts/{first['results'][0]['id']}/")
+        second = self.client.get(first["next"])
+        self.assertEqual(self.titles(second.data), ["post 1"])
+        # Re-reading the earlier page must not leak the removed post.
+        reread = self.feed(sort="new", pageSize=1, asOf=first["asOf"])
+        self.assertEqual(reread["results"], [])
+        self.assertIsNotNone(reread["next"])
+
     def test_vote_changes_clears_and_new_posts_do_not_shift_later_pages(self):
         for sort in ("top", "hot", "rising"):
             for direction in (-1, 0):
