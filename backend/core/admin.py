@@ -1,7 +1,8 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin
 
-from .models import AuthToken, User
+from .models import AuthToken, FactCheck, User
+
 
 @admin.register(User)
 class VeriChatUserAdmin(UserAdmin):
@@ -20,3 +21,12 @@ class AuthTokenAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         # Tokens are only issued by login; admins may view or revoke (delete) them.
         return False
+
+
+@admin.register(FactCheck)
+class FactCheckAdmin(admin.ModelAdmin):
+    list_display = ["id", "title", "status", "verdict", "confidence", "attempts", "created_at", "checked_at"]
+    list_filter = ["status", "verdict"]
+    search_fields = ["title", "requested_by__username"]
+    list_select_related = ["requested_by"]
+    readonly_fields = ["created_at", "updated_at", "checked_at"]

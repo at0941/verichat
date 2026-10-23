@@ -167,6 +167,22 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # --- Fact checking ----------------------------------------------------------
+# core.services.factcheck. Keys are server-side only; never exposed to the frontend.
 
-# Server-side only; never exposed to the frontend.
-ANTHROPIC_API_KEY = env("ANTHROPIC_API_KEY", default="")
+# "mock" (offline, default) or "gemini" (Google AI Studio). The free tier is rate limited.
+FACT_CHECK_PROVIDER = env("FACT_CHECK_PROVIDER", default="mock")
+FACT_CHECK_TIMEOUT = env.float("FACT_CHECK_TIMEOUT", default=20.0)  # seconds per request
+
+GEMINI_API_KEY = env("GEMINI_API_KEY", default="")
+# Flash-Lite answers in a few seconds and has its own free quota. The full Flash model
+# ("gemini-flash-latest") has taken 60-80 seconds per call; raise FACT_CHECK_TIMEOUT if you switch to it.
+GEMINI_MODEL = env("GEMINI_MODEL", default="gemini-3.5-flash-lite")
+
+# Google Fact Check Tools API (evidence). Optional: without it, checks run with no evidence.
+FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
+
+# Web search, the second evidence tier (published fact-checks still outweigh it). Tavily when
+# TAVILY_API_KEY is set (free plan: about 1,000 searches a month), otherwise Wikipedia (no key).
+# Off by default with the mock provider, which would only search for its placeholder claim.
+FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=FACT_CHECK_PROVIDER != "mock")
+TAVILY_API_KEY = env("TAVILY_API_KEY", default="")
