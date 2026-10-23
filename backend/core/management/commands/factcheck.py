@@ -36,6 +36,8 @@ class Command(BaseCommand):
         if job.explanation:
             self.stdout.write(job.explanation)
         for source in job.sources:
-            self.stdout.write(f"  - {source['source']}: {source['rating']} {source['url']}")
+            # Web results have no rating
+            label = "web" if source.get("kind") == "WEB" else source["rating"] or "fact-check"
+            self.stdout.write(f"  - {source['source']} ({label}): {source['url']}")
         if job.last_error:
             self.stdout.write(self.style.WARNING(job.last_error))

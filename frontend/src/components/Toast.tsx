@@ -4,7 +4,11 @@ interface ToastItem {
   id: string;
   message: string;
   type: "success" | "error" | "info";
+  leaving?: boolean; // fading out, about to be removed
 }
+
+const TOAST_DURATION_MS = 3000;
+const TOAST_FADE_MS = 200;
 
 interface ToastContextValue {
   show: (message: string, type?: ToastItem["type"]) => void;
@@ -18,19 +22,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((message: string, type: ToastItem["type"] = "success") => {
     const id = Math.random().toString(36).slice(2);
     setToasts((prev) => [...prev, { id, message, type }]);
+    // Fade out first, then remove, so it doesn't just vanish
+    setTimeout(() => {
+      setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
+    }, TOAST_DURATION_MS - TOAST_FADE_MS);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3000);
+    }, TOAST_DURATION_MS);
   }, []);
 
   return (
     <ToastContext.Provider value={{ show }}>
       {children}
       <div
+        role="status"
+        aria-live="polite"
         style={{
           position: "fixed",
           bottom: "24px",
           right: "24px",
+          maxWidth: "calc(100vw - 48px)",
           display: "flex",
           flexDirection: "column",
           gap: "8px",
@@ -47,11 +58,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastBubble({ toast }: { toast: ToastItem }) {
-  const [visible, setVisible] = useState(false);
+  const [entered, setEntered] = useState(false);
 
   useEffect(() => {
-    requestAnimationFrame(() => setVisible(true));
+    requestAnimationFrame(() => setEntered(true));
   }, []);
+
+  const visible = entered && !toast.leaving;
 
   const colors: Record<ToastItem["type"], { bg: string; border: string; icon: string }> = {
     success: { bg: "#064e3b22", border: "#10b98155", icon: "✓" },
@@ -77,8 +90,8 @@ function ToastBubble({ toast }: { toast: ToastItem }) {
         pointerEvents: "auto",
         opacity: visible ? 1 : 0,
         transform: visible ? "translateY(0)" : "translateY(8px)",
-        transition: "opacity 200ms ease, transform 200ms ease",
-        whiteSpace: "nowrap",
+        transition: `opacity ${TOAST_FADE_MS}ms ease, transform ${TOAST_FADE_MS}ms ease`,
+        overflowWrap: "anywhere",
       }}
     >
       <span
