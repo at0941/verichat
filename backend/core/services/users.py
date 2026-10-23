@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.conf import settings
 
 from ..models import User
-from .images import process_image
+from .images import SquareCrop, process_image
 
 
 def calculate_karma(user: User) -> int:
@@ -27,9 +27,11 @@ def update_profile(user: User, data: dict) -> User:
     return user
 
 
-def set_profile_picture(user: User, image) -> User:
+def set_profile_picture(user: User, image, crop: SquareCrop | None = None) -> User:
     """Store `image` as the user's profile picture, replacing any existing one (FR-05).
 
+    Avatars are always square: `crop` is the square the user framed in the
+    editor, and without one the largest centred square is used.
     Raises rest_framework ValidationError (-> 400) if the upload isn't an acceptable image.
     """
     content = process_image(
@@ -37,6 +39,7 @@ def set_profile_picture(user: User, image) -> User:
         max_bytes=settings.AVATAR_MAX_BYTES,
         max_dimension=settings.AVATAR_MAX_DIMENSION,
         allowed_formats=settings.AVATAR_ALLOWED_FORMATS,
+        crop=crop or SquareCrop(),
     )
 
     # Capture the old path as a string: user.profile_picture is mutated in place below.

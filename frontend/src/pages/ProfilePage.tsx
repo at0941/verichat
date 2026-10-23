@@ -7,7 +7,14 @@ import {
   uploadProfilePicture,
   type ProfileUpdate,
 } from "../services/users";
+import AvatarCropper, {
+  DEFAULT_CROP,
+  croppedBackground,
+  type AvatarCrop,
+  type ImageSize,
+} from "../components/AvatarCropper";
 import PostCard from "../components/PostCard";
+import { useToast } from "../components/Toast";
 import type { ApiError, User, Post, Page } from "../types";
 
 interface Props {
@@ -31,6 +38,7 @@ const AVATAR_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Props) {
   const { user: currentUser, setUser } = useAuth();
+  const toast = useToast();
   const [profile, setProfile] = useState<User | null>(null);
   const [posts, setPosts] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
@@ -41,14 +49,17 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
   const [bio, setBio] = useState("");
   const [avatarColor, setAvatarColor] = useState("");
   const [avatarImage, setAvatarImage] = useState("");
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   // avatarImage is only the preview URL; avatarFile is what actually gets uploaded.
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  // How the new picture is framed, and its real size so the small previews can show that framing
+  const [avatarCrop, setAvatarCrop] = useState<AvatarCrop>(DEFAULT_CROP);
+  const [avatarSize, setAvatarSize] = useState<ImageSize | null>(null);
   const [removeAvatar, setRemoveAvatar] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const objectUrl = useRef<string | null>(null);
+  const avatarInput = useRef<HTMLInputElement | null>(null);
 
   const isOwn = currentUser?.id === userId;
 
@@ -84,6 +95,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     setPreviewUrl(null);
     setAvatarImage(u.avatarImage ?? "");
     setAvatarFile(null);
+    setAvatarCrop(DEFAULT_CROP);
+    setAvatarSize(null);
     setRemoveAvatar(false);
     setError(null);
     setFieldErrors({});
@@ -97,7 +110,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
 
   async function handleSave(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!profile || saving) return;
+    if (!profile || saving || (avatarFile && !avatarSize)) return;
     setSaving(true);
     setError(null);
     setFieldErrors({});
@@ -120,7 +133,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     }
 
     if (avatarFile) {
-      const result = await uploadProfilePicture(avatarFile);
+      const result = await uploadProfilePicture(avatarFile, avatarCrop);
       if (result.error) return showError(result.error);
 
       latest = result.data;
@@ -136,8 +149,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     resetForm(latest);
     setSaving(false);
     setEditing(false);
-    setSaveMsg("Saved!");
-    setTimeout(() => setSaveMsg(null), 2500);
+    toast.show("Profile saved");
   }
 
   function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -158,14 +170,24 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
     setPreviewUrl(url);
     setAvatarImage(url);
     setAvatarFile(file);
+    setAvatarCrop(DEFAULT_CROP);
+    setAvatarSize(null);
     setRemoveAvatar(false);
     setFieldErrors(({ image: _discarded, ...rest }) => rest);
+  }
+
+  /** Background styles for a `box`-pixel preview: the new picture as framed, else the saved one. */
+  function avatarPreview(box: number): React.CSSProperties {
+    if (!avatarImage) return {};
+    if (avatarFile && avatarSize) return croppedBackground(avatarImage, box, avatarSize, avatarCrop);
+    return { backgroundImage: `url(${avatarImage})`, backgroundSize: "cover", backgroundPosition: "center" };
   }
 
   function handleRemoveAvatar() {
     setPreviewUrl(null);
     setAvatarImage("");
     setAvatarFile(null);
+    setAvatarSize(null);
     setRemoveAvatar(true);
   }
 
@@ -219,14 +241,15 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
         />
 
         <div style={{ padding: "0 20px 20px" }}>
-          {/* Avatar */}
-          <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: "-28px", marginBottom: "14px" }}>
+          {/* Avatar. Positioned, like the banner it overlaps: otherwise the banner paints over its top half */}
+          <div style={{ position: "relative", display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: "-28px", marginBottom: "14px" }}>
             <div
               style={{
                 width: "56px",
                 height: "56px",
                 borderRadius: "50%",
-                background: showImage ? undefined : profile.avatarColor,
+                // backgroundColor, not `background`: changing the shorthand resets background-image
+                backgroundColor: profile.avatarColor,
                 backgroundImage: showImage ? `url(${profile.avatarImage})` : undefined,
                 backgroundSize: "cover",
                 backgroundPosition: "center",
@@ -270,11 +293,6 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
               </button>
             )}
 
-            {saveMsg && (
-              <span style={{ fontSize: "12px", color: "#10b981", fontFamily: "JetBrains Mono, monospace" }}>
-                ✓ {saveMsg}
-              </span>
-            )}
           </div>
 
           {!editing ? (
@@ -306,6 +324,7 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
           ) : (
             /* Edit form */
             <form onSubmit={handleSave} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              <fieldset disabled={saving} inert={saving} style={{ display: "contents" }}>
               <h2 style={{ fontFamily: "DM Serif Display, serif", fontSize: "18px", margin: 0 }}>
                 Edit profile
               </h2>
@@ -381,10 +400,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                       width: "48px",
                       height: "48px",
                       borderRadius: "50%",
-                      background: avatarImage ? undefined : avatarColor,
-                      backgroundImage: avatarImage ? `url(${avatarImage})` : undefined,
-                      backgroundSize: "cover",
-                      backgroundPosition: "center",
+                      backgroundColor: avatarColor,
+                      ...avatarPreview(48),
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
@@ -397,7 +414,9 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     {!avatarImage && (displayName?.[0] || profile.username[0]).toUpperCase()}
                   </div>
 
-                  <label
+                  <button
+                    type="button"
+                    onClick={() => avatarInput.current?.click()}
                     style={{
                       ...ghostBtn,
                       display: "inline-flex",
@@ -412,13 +431,14 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                       <line x1="12" y1="3" x2="12" y2="15" />
                     </svg>
                     Upload image
+                  </button>
                     <input
+                      ref={avatarInput}
                       type="file"
                       accept={AVATAR_TYPES.join(",")}
                       onChange={handleAvatarFileChange}
                       style={{ display: "none" }}
                     />
-                  </label>
 
                   {avatarImage && (
                     <button type="button" onClick={handleRemoveAvatar} style={ghostBtn}>
@@ -427,6 +447,21 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                   )}
                 </div>
                 {fieldErrors.image && <p style={fieldErrorStyle}>{fieldErrors.image}</p>}
+
+                {avatarFile && (
+                  <div style={{ marginTop: "12px" }}>
+                    <p style={{ fontSize: "11px", color: "#6b6b78", margin: "0 0 8px" }}>
+                      Drag to position your picture and use the slider to zoom.
+                    </p>
+                    <AvatarCropper
+                      src={avatarImage}
+                      crop={avatarCrop}
+                      onChange={setAvatarCrop}
+                      onImageSize={setAvatarSize}
+                      onImageError={() => setAvatarSize(null)}
+                    />
+                  </div>
+                )}
               </div>
 
               {/* Preview */}
@@ -446,10 +481,8 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                     width: "40px",
                     height: "40px",
                     borderRadius: "50%",
-                    background: avatarImage ? undefined : avatarColor,
-                    backgroundImage: avatarImage ? `url(${avatarImage})` : undefined,
-                    backgroundSize: "cover",
-                    backgroundPosition: "center",
+                    backgroundColor: avatarColor,
+                    ...avatarPreview(40),
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -493,10 +526,11 @@ export default function ProfilePage({ userId, onNavigate, onAuthRequired }: Prop
                 >
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }}>
+                <button type="submit" disabled={saving || !!(avatarFile && !avatarSize)} style={{ ...primaryBtn, opacity: saving ? 0.6 : 1 }}>
                   {saving ? "Saving…" : "Save changes"}
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
         </div>

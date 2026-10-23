@@ -2,6 +2,7 @@
 callers pass in their own limits (e.g. settings.AVATAR_*)."""
 
 import warnings
+from dataclasses import dataclass
 from io import BytesIO
 
 from django.core.files.base import ContentFile
@@ -11,6 +12,35 @@ from rest_framework.exceptions import ValidationError
 
 INVALID_IMAGE = {"image": "Upload a valid image file."}
 
+# How far a crop may zoom in: at 1 the square is as large as the image allows; at 4 it's a quarter of that
+MAX_ZOOM = 4.0
+
+
+@dataclass(frozen=True)
+class SquareCrop:
+    """A square to cut from an image, chosen in the browser's crop editor.
+
+    `center_x` / `center_y` are the square's centre as a fraction of the
+    image's width and height (0.5, 0.5 is the middle). `zoom` 1 is the largest
+    square that fits; 2 is half that size, and so on up to MAX_ZOOM. Fractions
+    rather than pixels, so the crop doesn't depend on the size the browser
+    displayed the image at.
+    """
+
+    center_x: float = 0.5
+    center_y: float = 0.5
+    zoom: float = 1.0
+
+    def box(self, width: int, height: int) -> tuple[int, int, int, int]:
+        """The (left, top, right, bottom) pixel box in a width x height image, kept inside the image."""
+        side = max(1, round(min(width, height) / max(1.0, min(self.zoom, MAX_ZOOM))))
+        # Clamp the centre so the square never hangs off an edge
+        left = round(self.center_x * width - side / 2)
+        top = round(self.center_y * height - side / 2)
+        left = min(max(left, 0), width - side)
+        top = min(max(top, 0), height - side)
+        return left, top, left + side, top + side
+
 
 def process_image(
     image: UploadedFile,
@@ -19,10 +49,12 @@ def process_image(
     max_dimension: int,
     allowed_formats: set[str],
     output_format: str = "WEBP",
+    crop: SquareCrop | None = None,
 ) -> ContentFile:
-    """Validate, resize and re-encode an uploaded image, ready to be saved to storage.
+    """Validate, optionally crop, resize and re-encode an uploaded image, ready to be saved to storage.
 
     `allowed_formats` and `output_format` use Pillow format names ("JPEG", "PNG", "WEBP").
+    With `crop`, the result is that square of the image; without, the whole image.
     The returned ContentFile has no name; the caller supplies one with a matching extension.
     Raises rest_framework ValidationError (-> 400) for anything that isn't an acceptable image.
     """
@@ -45,6 +77,10 @@ def process_image(
                 # Phones store rotation as EXIF metadata; bake it into the pixels
                 # before re-encoding discards the metadata.
                 img = ImageOps.exif_transpose(img)
+
+                # Crop after rotating, so the box matches the image the user saw in the editor
+                if crop is not None:
+                    img = img.crop(crop.box(*img.size))
 
                 # Shrinks in place, keeps aspect ratio, never enlarges.
                 img.thumbnail((max_dimension, max_dimension), Image.Resampling.LANCZOS)
