@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
-import { fetchCommunities } from "../services/communities";
+import { useToast } from "../components/Toast";
+import { fetchCommunities, joinCommunity, leaveCommunity } from "../services/communities";
 import PostList from "../components/PostList";
 import SidebarLayout from "../components/SidebarLayout";
 import SortBar, { useSortPreference } from "../components/SortBar";
@@ -24,6 +25,7 @@ interface Props {
 export default function CommunityPage({ communityId, onNavigate, onAuthRequired }: Props) {
   const { posts, loadingPosts, loadPosts, loadMore, hasMore, loadingMore, postsError } = usePosts();
   const { user } = useAuth();
+  const toast = useToast();
   const [sort, setSort] = useSortPreference();
   const [communities, setCommunities] = useState<Community[] | null>(null);
 
@@ -31,9 +33,10 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
     loadPosts(sort, communityId);
   }, [sort, communityId, loadPosts]);
 
+  // Refetch when the user signs in or out, so isMember matches whoever is looking
   useEffect(() => {
     fetchCommunities().then(setCommunities);
-  }, []);
+  }, [user?.id]);
 
   // The posts list is shared with the feed, so ignore anything from another
   // community while this page's request is still loading.
@@ -49,12 +52,19 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
 
   async function handleToggleMembership() {
     if (!user) return onAuthRequired();
-    if (!community) return;
-    // TODO: setMembershipPending(true); call leaveCommunity(community.id) if community.isMember,
-    // else joinCommunity(community.id). On success, update this community in `communities`
-    // with the response's isMember and memberCount (setCommunities(prev => prev.map(...))), so
-    // the header, About card and sidebar all update. On error, show it (e.g. useToast().show(
-    // result.error.message, "error")). Finally setMembershipPending(false).
+    if (!community || membershipPending) return;
+    setMembershipPending(true);
+    const result = community.isMember ? await leaveCommunity(community.id) : await joinCommunity(community.id);
+    setMembershipPending(false);
+    if (result.error) {
+      toast.show(result.error.message, "error");
+      return;
+    }
+    // The server's count, not a local +1/-1, so other people's joins are reflected too.
+    // Updating `communities` refreshes the header, About card and sidebar together.
+    const { isMember, memberCount } = result.data;
+    setCommunities((prev) => prev && prev.map((c) => (c.id === community.id ? { ...c, isMember, memberCount } : c)));
+    toast.show(isMember ? `Joined r/${community.name}` : `Left r/${community.name}`, isMember ? "success" : "info");
   }
 
   if (communities && !community) {
