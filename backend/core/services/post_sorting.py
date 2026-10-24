@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
-from django.db.models import FloatField, Q, QuerySet, Sum, Value
+from django.db.models import FloatField, IntegerField, OuterRef, QuerySet, Subquery, Sum, Value
 from django.db.models.functions import Cast, Coalesce, Extract, Power
 
 
@@ -51,7 +51,27 @@ class PostSorter(ABC):
         reshuffle its later pages. Shared by the vote-based sorters so the
         annotation is built in one place.
         """
-        return posts.annotate(score=Coalesce(Sum("votes__value", filter=Q(votes__created_at__lte=as_of)), 0))
+        return posts.annotate(score=PostSorter.vote_score(as_of))
+
+    @staticmethod
+    def vote_score(as_of: datetime, since: datetime | None = None):
+        from ..models import PostVote, PostVoteHistory
+
+        current = PostVote.objects.filter(post=OuterRef("pk"), created_at__lte=as_of)
+        history = PostVoteHistory.objects.filter(
+            post=OuterRef("pk"), created_at__lte=as_of, ended_at__gt=as_of
+        )
+        if since is not None:
+            current = current.filter(created_at__gt=since)
+            history = history.filter(created_at__gt=since)
+
+        def total(votes):
+            return Coalesce(Subquery(
+                votes.order_by().values("post").annotate(total=Sum("value")).values("total"),
+                output_field=IntegerField(),
+            ), 0)
+
+        return total(current) + total(history)
 
     @staticmethod
     def age_hours(as_of: datetime):
@@ -114,9 +134,8 @@ class RisingSorter(PostSorter):
         self.vote_window = vote_window
 
     def order(self, posts: QuerySet, as_of: datetime) -> QuerySet:
-        recent = Q(votes__created_at__gt=as_of - self.vote_window, votes__created_at__lte=as_of)
         # Net recent votes per hour of the post's life, so new posts aren't buried.
-        posts = posts.annotate(recent_score=Coalesce(Sum("votes__value", filter=recent), 0)).annotate(
+        posts = posts.annotate(recent_score=self.vote_score(as_of, as_of - self.vote_window)).annotate(
             rising=Cast("recent_score", FloatField()) / (self.age_hours(as_of) + Value(2.0))
         )
         return posts.order_by("-rising", "-created_at", "-id")

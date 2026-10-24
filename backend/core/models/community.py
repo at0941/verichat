@@ -12,7 +12,7 @@ class CommunityQuerySet(models.QuerySet):
         Replaces the data model's stored memberCount column, which nothing kept
         in sync with who had actually joined.
         """
-        return self.annotate(member_count=Count("memberships"))
+        return self.annotate(member_count=Count("memberships")).order_by("name", "id")
 
 
 class Community(models.Model):

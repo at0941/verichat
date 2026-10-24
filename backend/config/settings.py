@@ -186,5 +186,6 @@ FACT_CHECK_TOOLS_API_KEY = env("FACT_CHECK_TOOLS_API_KEY", default="")
 
 # Web search, the second evidence tier (published fact-checks still outweigh it). Tavily when
 # TAVILY_API_KEY is set (free plan: about 1,000 searches a month), otherwise Wikipedia (no key).
-FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=True)
+# Off by default with the mock provider, which would only search for its placeholder claim.
+FACT_CHECK_WEB_SEARCH = env.bool("FACT_CHECK_WEB_SEARCH", default=FACT_CHECK_PROVIDER != "mock")
 TAVILY_API_KEY = env("TAVILY_API_KEY", default="")

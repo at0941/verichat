@@ -65,5 +65,5 @@ export async function attachFactChecks(posts: Post[]): Promise<Post[]> {
 
 /** Whether a post's check is still queued or running, so worth asking about again. */
 export function isCheckPending(post: Post): boolean {
-  return !!post.factCheckId && post.factCheck?.verdict === "PENDING";
+  return !post.removed && !!post.factCheckId && (!post.factCheck || post.factCheck.verdict === "PENDING");
 }

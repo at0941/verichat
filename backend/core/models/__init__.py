@@ -6,7 +6,7 @@ from .fact_check import FactCheck
 from .post import Post
 from .report import Report
 from .user import User
-from .vote import PostVote
+from .vote import PostVote, PostVoteHistory
 
 __all__ = [
     "AuthToken",
@@ -18,6 +18,7 @@ __all__ = [
     "Post",
     "PostVote",
     "Report",
+    "PostVoteHistory",
     "User",
     "hash_token",
 ]

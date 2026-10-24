@@ -16,7 +16,9 @@ export default function Avatar({ user, size = 30 }: Props) {
         width: `${size}px`,
         height: `${size}px`,
         borderRadius: "50%",
-        background: user.avatarColor,
+        // backgroundColor, not the `background` shorthand: React removing or changing the
+        // shorthand also resets background-image, which hid the picture behind the colour
+        backgroundColor: user.avatarColor,
         backgroundImage: user.avatarImage ? `url(${user.avatarImage})` : undefined,
         backgroundSize: "cover",
         backgroundPosition: "center",

@@ -76,7 +76,10 @@ export async function fetchPostPage(
 /** A post with its full fact-check (explanation included), or null if it doesn't exist or was removed. */
 export async function fetchPost(postId: string): Promise<Post | null> {
   const result = await apiFetch<ApiPost>(`/api/posts/${encodeURIComponent(postId)}/`);
-  if (result.error) return null;
+  if (result.error) {
+    if (result.error.code === "404") return null;
+    throw new Error(result.error.message);
+  }
   const post = toPost(result.data);
   if (!post.factCheckId) return post;
   const check = await fetchFactCheck(post.factCheckId);
