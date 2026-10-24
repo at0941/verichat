@@ -40,6 +40,8 @@ export interface Report {
 
 /** One reported post or comment with all of its reports: an entry in the admin queue. */
 export interface ReportGroup {
+  pendingReportId?: string;
+  nextReportCursor?: string | null;
   targetType: "post" | "comment";
   targetId: string;
   target: {
@@ -79,6 +81,8 @@ function toReport(api: ApiReport): Report {
 
 export function toReportGroup(api: ApiReportGroup): ReportGroup {
   return {
+    pendingReportId: api.pendingReportId == null ? undefined : String(api.pendingReportId),
+    nextReportCursor: api.nextReportCursor,
     targetType: api.targetType,
     targetId: String(api.targetId),
     target: {
@@ -112,16 +116,18 @@ export async function submitReport(
   });
 }
 
-/** Whether the signed-in user has already reported this item. False if it can't be checked. */
+/** Whether this user reported the item; rejects when the check is unavailable. */
 export async function hasReported(targetType: "post" | "comment", targetId: string): Promise<boolean> {
   const params = new URLSearchParams({ targetType, targetId });
   const result = await apiFetch<{ reported: boolean }>(`/api/reports/mine/?${params}`);
-  return result.data?.reported ?? false;
+  if (result.error) throw new Error(result.error.message);
+  return result.data.reported;
 }
 
 // --- Admin queue ---
 
 export interface ReportQueuePage {
+  revision?: string;
   groups: ReportGroup[];
   count: number; // reported items matching the filter
   hasMore: boolean;
@@ -133,14 +139,16 @@ export const REPORT_QUEUE_PAGE_SIZE = 20;
 export async function fetchReportQueue(
   filter: QueueFilter,
   page = 1,
-  pageSize = REPORT_QUEUE_PAGE_SIZE
+  pageSize = REPORT_QUEUE_PAGE_SIZE,
+  revision?: string
 ): Promise<ApiResult<ReportQueuePage>> {
   const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
   if (filter !== "all") params.set("status", filter.toUpperCase());
+  if (revision) params.set("revision", revision);
   const result = await apiFetch<ApiReportQueuePage>(`/api/admin/reports/?${params}`);
   if (result.error) return result;
   return {
-    data: { groups: result.data.results.map(toReportGroup), count: result.data.count, hasMore: result.data.next !== null },
+    data: { groups: result.data.results.map(toReportGroup), count: result.data.count, hasMore: result.data.next !== null, revision: result.data.revision },
     error: null,
   };
 }
@@ -151,14 +159,24 @@ export async function fetchReportCount(filter: QueueFilter): Promise<number> {
   return result.data?.count ?? 0;
 }
 
+export async function fetchReportCounts(): Promise<ApiResult<Record<ReportStatus, number>>> {
+  return apiFetch<Record<ReportStatus, number>>("/api/admin/reports/?summaryOnly=true");
+}
+
+export async function fetchOlderReports(reportId: string, cursor: string): Promise<ApiResult<{ reports: Report[]; nextCursor: string | null }>> {
+  const params = new URLSearchParams({ cursor });
+  const result = await apiFetch<{ results: ApiReport[]; nextCursor: string | null }>(`/api/admin/reports/${encodeURIComponent(reportId)}/?${params}`);
+  return result.error ? result : { data: { reports: result.data.results.map(toReport), nextCursor: result.data.nextCursor }, error: null };
+}
+
 /**
  * Record an admin's decision on one report. Actioning also settles every
  * pending report on the same item; dismissing is just this one.
  */
-export async function resolveReport(reportId: string, decision: "dismissed" | "actioned"): Promise<ApiResult<null>> {
+export async function resolveReport(reportId: string, decision: "dismissed" | "actioned", allPending = false): Promise<ApiResult<null>> {
   const result = await apiFetch<unknown>(`/api/admin/reports/${encodeURIComponent(reportId)}/`, {
     method: "PATCH",
-    json: { status: decision.toUpperCase() },
+    json: { status: decision.toUpperCase(), allPending },
   });
   return result.error ? result : { data: null, error: null };
 }

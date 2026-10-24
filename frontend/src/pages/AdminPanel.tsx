@@ -4,12 +4,14 @@ import { removeComment, restoreComment } from "../services/comments";
 import { removePost, restorePost } from "../services/posts";
 import {
   REPORT_QUEUE_PAGE_SIZE,
-  fetchReportCount,
+  fetchReportCounts,
+  fetchOlderReports,
   fetchReportQueue,
   resolveReport,
   type QueueFilter,
   type ReportGroup,
   type ReportStatus,
+  type Report,
 } from "../services/reports";
 import type { ApiResult, Page } from "../types";
 
@@ -59,7 +61,7 @@ export default function AdminPanel({ onNavigate }: Props) {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>("resolved");
   const [groups, setGroups] = useState<ReportGroup[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [paging, setPaging] = useState({ nextPage: 2, pageSize: REPORT_QUEUE_PAGE_SIZE });
+  const [paging, setPaging] = useState<{ nextPage: number; pageSize: number; revision?: string }>({ nextPage: 2, pageSize: REPORT_QUEUE_PAGE_SIZE });
   const [counts, setCounts] = useState<Record<ReportStatus, number>>({ pending: 0, actioned: 0, dismissed: 0 });
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -69,27 +71,38 @@ export default function AdminPanel({ onNavigate }: Props) {
   const filter: QueueFilter = tab === "history" ? historyFilter : tab;
   // Only the latest load may update the list, so switching tabs quickly never shows a stale page
   const latestLoad = useRef(0);
+  const latestCounts = useRef(0);
+  const fetchingMore = useRef(false);
+  const actionPending = useRef(false);
+  const currentFilter = useRef(filter);
+  currentFilter.current = filter;
 
   const loadCounts = useCallback(async () => {
-    const [pending, actioned, dismissed] = await Promise.all(
-      (["pending", "actioned", "dismissed"] as const).map(fetchReportCount)
-    );
-    setCounts({ pending, actioned, dismissed });
+    const requestId = ++latestCounts.current;
+    const result = await fetchReportCounts();
+    if (requestId !== latestCounts.current) return;
+    if (result.error) setError(result.error.message);
+    else setCounts(result.data);
   }, []);
 
   /** Load the list from the start, `pageSize` items at once. */
   const loadFirstPage = useCallback(async (f: QueueFilter, pageSize = REPORT_QUEUE_PAGE_SIZE) => {
     const loadId = ++latestLoad.current;
     setLoading(true);
+    setLoadingMore(false);
+    fetchingMore.current = false;
+    setGroups([]);
+    setHasMore(false);
     setError(null);
-    const result = await fetchReportQueue(f, 1, pageSize);
+    let result = await fetchReportQueue(f, 1, pageSize);
+    if (result.error?.code === "409") result = await fetchReportQueue(f, 1, pageSize);
     if (loadId !== latestLoad.current) return;
     if (result.error) {
       setError(result.error.message);
     } else {
       setGroups(result.data.groups);
       setHasMore(result.data.hasMore);
-      setPaging({ nextPage: 2, pageSize });
+      setPaging({ nextPage: 2, pageSize, revision: result.data.revision });
     }
     setLoading(false);
   }, []);
@@ -103,13 +116,23 @@ export default function AdminPanel({ onNavigate }: Props) {
     if (isAdmin) loadCounts();
   }, [isAdmin, loadCounts]);
 
+  useEffect(() => () => { latestLoad.current++; latestCounts.current++; }, []);
+
   async function loadMore() {
+    if (fetchingMore.current || loading || !hasMore || actionPending.current) return;
     const loadId = latestLoad.current;
+    fetchingMore.current = true;
     setLoadingMore(true);
-    const result = await fetchReportQueue(filter, paging.nextPage, paging.pageSize);
-    setLoadingMore(false);
+    setError(null);
+    const result = await fetchReportQueue(filter, paging.nextPage, paging.pageSize, paging.revision);
     if (loadId !== latestLoad.current) return;
+    fetchingMore.current = false;
+    setLoadingMore(false);
     if (result.error) {
+      if (result.error.code === "409") {
+        await Promise.all([loadFirstPage(currentFilter.current), loadCounts()]);
+        return;
+      }
       setError(result.error.message);
       return;
     }
@@ -128,23 +151,31 @@ export default function AdminPanel({ onNavigate }: Props) {
    * is reloaded from the start rather than paged onward.
    */
   async function act(group: ReportGroup, action: () => Promise<ApiResult<unknown> | void>) {
+    if (actionPending.current) return;
+    actionPending.current = true;
     setActing(groupKey(group));
     setError(null);
-    const result = await action();
-    if (result && result.error) setError(result.error.message);
-    const onScreen = Math.min(Math.max(groups.length, REPORT_QUEUE_PAGE_SIZE), MAX_RELOAD_PAGE_SIZE);
-    await Promise.all([loadFirstPage(filter, onScreen), loadCounts()]);
-    setActing(null);
+    try {
+      const result = await action();
+      const onScreen = Math.min(Math.max(groups.length, REPORT_QUEUE_PAGE_SIZE), MAX_RELOAD_PAGE_SIZE);
+      await Promise.all([loadFirstPage(currentFilter.current, onScreen), loadCounts()]);
+      if (result?.error) setError(result.error.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The moderation action failed. Please try again.");
+    } finally {
+      actionPending.current = false;
+      setActing(null);
+    }
   }
 
   function handleRemove(group: ReportGroup) {
-    const pending = group.reports.find((r) => r.status === "pending");
+    const pending = group.pendingReportId ?? group.reports.find((r) => r.status === "pending")?.id;
     if (!pending) return;
     return act(group, async () => {
       const removed = group.targetType === "post" ? await removePost(group.targetId) : await removeComment(group.targetId);
       // 404 means it was already removed (e.g. by its author): still settle the reports
       if (removed.error && removed.error.code !== "404") return removed;
-      return resolveReport(pending.id, "actioned"); // settles every pending report on the item
+      return resolveReport(pending, "actioned"); // settles every pending report on the item
     });
   }
 
@@ -153,16 +184,16 @@ export default function AdminPanel({ onNavigate }: Props) {
   }
 
   function handleDismissAll(group: ReportGroup) {
-    return act(group, async () => {
-      for (const report of group.reports.filter((r) => r.status === "pending")) {
-        const result = await resolveReport(report.id, "dismissed");
-        if (result.error) return result;
-      }
-    });
+    const pending = group.pendingReportId ?? group.reports.find((r) => r.status === "pending")?.id;
+    if (pending) return act(group, () => resolveReport(pending, "dismissed", true));
   }
 
   function handleDismissOne(group: ReportGroup, reportId: string) {
     return act(group, () => resolveReport(reportId, "dismissed"));
+  }
+
+  function handleActionOne(group: ReportGroup, reportId: string) {
+    return act(group, () => resolveReport(reportId, "actioned"));
   }
 
   // Guard — redirect non-admins
@@ -212,8 +243,11 @@ export default function AdminPanel({ onNavigate }: Props) {
         {(["pending", "actioned", "dismissed"] as const).map((s) => {
           const cfg = STATUS_CONFIG[s];
           return (
-            <div
+            <button
               key={s}
+              type="button"
+              disabled={!!acting}
+              aria-label={`${cfg.label}: ${counts[s]} reported items`}
               style={{
                 background: "var(--card)",
                 border: `1px solid var(--border)`,
@@ -236,7 +270,7 @@ export default function AdminPanel({ onNavigate }: Props) {
               <div style={{ fontSize: "11px", color: "#6b6b78", textTransform: "uppercase", letterSpacing: "0.08em", fontFamily: "JetBrains Mono, monospace", marginTop: "2px" }}>
                 {cfg.label}
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -246,6 +280,8 @@ export default function AdminPanel({ onNavigate }: Props) {
         {(["pending", "history", "all"] as FilterTab[]).map((t) => (
           <button
             key={t}
+            disabled={!!acting}
+            aria-pressed={tab === t}
             onClick={() => setTab(t)}
             style={{
               padding: "6px 14px",
@@ -279,6 +315,8 @@ export default function AdminPanel({ onNavigate }: Props) {
           {HISTORY_FILTERS.map(({ value, label }) => (
             <button
               key={value}
+              disabled={!!acting}
+              aria-pressed={historyFilter === value}
               onClick={() => setHistoryFilter(value)}
               style={{
                 ...ghostSmBtn,
@@ -309,16 +347,17 @@ export default function AdminPanel({ onNavigate }: Props) {
             <ReportGroupCard
               key={groupKey(group)}
               group={group}
-              acting={acting === groupKey(group)}
+              acting={!!acting}
               onRemove={() => handleRemove(group)}
               onRestore={() => handleRestore(group)}
               onDismissAll={() => handleDismissAll(group)}
               onDismissOne={(reportId) => handleDismissOne(group, reportId)}
+              onActionOne={(reportId) => handleActionOne(group, reportId)}
               onNavigate={onNavigate}
             />
           ))}
           {hasMore && (
-            <button onClick={loadMore} disabled={loadingMore} style={{ ...ghostSmBtn, alignSelf: "center", padding: "7px 16px", fontSize: "12px" }}>
+            <button onClick={loadMore} disabled={loadingMore || !!acting} style={{ ...ghostSmBtn, alignSelf: "center", padding: "7px 16px", fontSize: "12px" }}>
               {loadingMore ? "Loading…" : "Load more"}
             </button>
           )}
@@ -335,6 +374,7 @@ function ReportGroupCard({
   onRestore,
   onDismissAll,
   onDismissOne,
+  onActionOne,
   onNavigate,
 }: {
   group: ReportGroup;
@@ -343,9 +383,37 @@ function ReportGroupCard({
   onRestore: () => void;
   onDismissAll: () => void;
   onDismissOne: (reportId: string) => void;
+  onActionOne: (reportId: string) => void;
   onNavigate: (p: Page) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [olderReports, setOlderReports] = useState<Report[]>([]);
+  const [cursor, setCursor] = useState(group.nextReportCursor);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const olderRequest = useRef(0);
+  const fetchingOlder = useRef(false);
+  useEffect(() => {
+    olderRequest.current++;
+    fetchingOlder.current = false;
+    setOlderReports([]); setCursor(group.nextReportCursor); setOlderError(null); setLoadingOlder(false);
+    return () => { olderRequest.current++; };
+  }, [group]);
+  const reports = [...group.reports, ...olderReports];
+  async function loadOlder() {
+    if (!cursor || fetchingOlder.current || !group.reports[0]) return;
+    const request = olderRequest.current;
+    fetchingOlder.current = true; setLoadingOlder(true); setOlderError(null);
+    const result = await fetchOlderReports(group.reports[0].id, cursor);
+    if (request !== olderRequest.current) return;
+    fetchingOlder.current = false; setLoadingOlder(false);
+    if (result.error) { setOlderError(result.error.message); return; }
+    setOlderReports(previous => {
+      const ids = new Set([...group.reports, ...previous].map(report => report.id));
+      return [...previous, ...result.data.reports.filter(report => !ids.has(report.id))];
+    });
+    setCursor(result.data.nextCursor);
+  }
   const cfg = STATUS_CONFIG[group.status];
   const { target } = group;
   const isRemoved = target.removed;
@@ -433,7 +501,7 @@ function ReportGroupCard({
 
         {/* Reason pills */}
         <div style={{ display: "flex", gap: "6px", marginTop: "10px", flexWrap: "wrap" }}>
-          {[...new Set(group.reports.map((r) => r.reason))].map((reason) => (
+          {[...new Set(reports.map((r) => r.reason))].map((reason) => (
             <span
               key={reason}
               style={{
@@ -479,6 +547,7 @@ function ReportGroupCard({
                 <button onClick={onDismissAll} disabled={acting} style={{ ...ghostSmBtn, opacity: acting ? 0.5 : 1 }}>
                   Dismiss all
                 </button>
+                {isRemoved && <button onClick={onRemove} disabled={acting} style={ghostSmBtn}>Action reports</button>}
                 {!isRemoved && (
                   <button
                     onClick={onRemove}
@@ -530,12 +599,12 @@ function ReportGroupCard({
       {/* Expanded report list */}
       {expanded && (
         <div style={{ borderTop: "1px solid var(--border)" }}>
-          {group.reports.map((r, i) => (
+          {reports.map((r, i) => (
             <div
               key={r.id}
               style={{
                 padding: "12px 16px",
-                borderBottom: i < group.reports.length - 1 ? "1px solid var(--muted)" : "none",
+                borderBottom: i < reports.length - 1 ? "1px solid var(--muted)" : "none",
                 display: "flex",
                 gap: "12px",
                 alignItems: "flex-start",
@@ -566,12 +635,12 @@ function ReportGroupCard({
                   )}
                 </div>
                 {r.detail && (
-                  <p style={{ fontSize: "12px", color: "#6b6b78", margin: 0, lineHeight: 1.5, fontStyle: "italic" }}>
+                  <p style={{ fontSize: "12px", color: "#6b6b78", margin: 0, lineHeight: 1.5, fontStyle: "italic", overflowWrap: "anywhere" }}>
                     "{r.detail}"
                   </p>
                 )}
               </div>
-              {r.status === "pending" && (
+              {r.status !== "dismissed" && (
                 <button
                   onClick={() => onDismissOne(r.id)}
                   disabled={acting}
@@ -580,8 +649,13 @@ function ReportGroupCard({
                   Dismiss
                 </button>
               )}
+              {r.status !== "actioned" && <button onClick={() => onActionOne(r.id)} disabled={acting} style={ghostSmBtn}>Action</button>}
             </div>
           ))}
+          {olderError && <p role="alert">{olderError}</p>}
+          {cursor && <button onClick={loadOlder} disabled={loadingOlder || acting} style={ghostSmBtn}>
+            {loadingOlder ? "Loading older reports…" : `Load older reports (${reports.length}/${group.reportCount} shown)`}
+          </button>}
         </div>
       )}
     </div>

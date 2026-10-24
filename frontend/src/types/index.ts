@@ -168,6 +168,8 @@ export interface ApiReport {
 
 /** One reported post or comment with all its reports (core.serializers.ReportGroupSerializer). */
 export interface ApiReportGroup {
+  pendingReportId?: number | null;
+  nextReportCursor?: string | null;
   targetType: "post" | "comment";
   targetId: number;
   target: {
@@ -187,6 +189,7 @@ export interface ApiReportGroup {
 
 /** One page of the admin report queue (GET /api/admin/reports/). */
 export interface ApiReportQueuePage {
+  revision?: string;
   count: number; // reported items, not reports
   next: string | null;
   previous: string | null;
