@@ -1,8 +1,16 @@
+from django.core import signing
 from rest_framework import serializers
 
 from ..models import Comment, Post, Report
 
 ALREADY_REPORTED = "You've already reported this."
+REPORTS_PER_GROUP = 100
+REPORT_CURSOR_SALT = "admin-report-history"
+
+
+def report_cursor(report):
+    return signing.dumps({"id": report.pk, "createdAt": report.created_at.isoformat(),
+                          "post": report.post_id, "comment": report.comment_id}, salt=REPORT_CURSOR_SALT)
 
 
 class ReportSerializer(serializers.ModelSerializer):
@@ -87,6 +95,24 @@ class ReportGroupSerializer(serializers.Serializer):
     resolvedAt = serializers.SerializerMethodField()
     resolvedBy = serializers.SerializerMethodField()
     reports = serializers.SerializerMethodField()
+    pendingReportId = serializers.SerializerMethodField()
+    nextReportCursor = serializers.SerializerMethodField()
+
+    def _metadata(self, reports):
+        return self.context.get("items", {}).get((reports[0].post_id, reports[0].comment_id))
+
+    def _preview(self, reports):
+        return [report for report in reports if getattr(report, "report_rank", 1) <= REPORTS_PER_GROUP][:REPORTS_PER_GROUP]
+
+    def get_pendingReportId(self, reports):
+        metadata = self._metadata(reports)
+        if metadata is not None:
+            return metadata["pending_id"]
+        return next((report.pk for report in reports if report.status == Report.Status.PENDING), None)
+
+    def get_nextReportCursor(self, reports):
+        preview = self._preview(reports)
+        return report_cursor(preview[-1]) if preview and self.get_reportCount(reports) > len(preview) else None
 
     def get_targetType(self, reports) -> str:
         return reports[0].target_type
@@ -98,6 +124,9 @@ class ReportGroupSerializer(serializers.Serializer):
         return _target_snapshot(reports[0])
 
     def get_status(self, reports) -> str:
+        metadata = self._metadata(reports)
+        if metadata is not None:
+            return "PENDING" if metadata["pending"] else "ACTIONED" if metadata["actioned"] else "DISMISSED"
         statuses = {report.status for report in reports}
         for status in (Report.Status.PENDING, Report.Status.ACTIONED):
             if status in statuses:
@@ -105,14 +134,20 @@ class ReportGroupSerializer(serializers.Serializer):
         return Report.Status.DISMISSED
 
     def get_reportCount(self, reports) -> int:
+        metadata = self._metadata(reports)
+        if metadata is not None:
+            return metadata["report_count"]
         return len(reports)
 
     def get_latestReportAt(self, reports) -> str:
+        metadata = self._metadata(reports)
+        if metadata is not None:
+            return serializers.DateTimeField().to_representation(metadata["latest"])
         return serializers.DateTimeField().to_representation(max(report.created_at for report in reports))
 
     def _latest_decision(self, reports) -> Report | None:
         decided = [report for report in reports if report.resolved_at]
-        return max(decided, key=lambda report: report.resolved_at) if decided else None
+        return max(decided, key=lambda report: (report.resolved_at, report.pk)) if decided else None
 
     def get_resolvedAt(self, reports) -> str | None:
         decision = self._latest_decision(reports)
@@ -123,7 +158,7 @@ class ReportGroupSerializer(serializers.Serializer):
         return decision.resolved_by.username if decision and decision.resolved_by else None
 
     def get_reports(self, reports) -> list:
-        return ReportInGroupSerializer(reports, many=True).data
+        return ReportInGroupSerializer(self._preview(reports), many=True).data
 
 
 class ReportCreateSerializer(serializers.Serializer):
@@ -135,7 +170,7 @@ class ReportCreateSerializer(serializers.Serializer):
     """
 
     targetType = serializers.ChoiceField(choices=["post", "comment"])
-    targetId = serializers.IntegerField(min_value=1)
+    targetId = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
     reason = serializers.ChoiceField(choices=Report.Reason.choices)
     detail = serializers.CharField(max_length=200, required=False, allow_blank=True, default="")
 
@@ -145,9 +180,11 @@ class ReportCreateSerializer(serializers.Serializer):
 
         # Removed content can't be reported again; neither can a comment whose post is gone
         if target_type == "post":
-            target = Post.objects.filter(pk=target_id, removed=False).first()
+            target = Post.objects.select_for_update().filter(pk=target_id, removed=False).first()
         else:
-            target = Comment.objects.filter(pk=target_id, removed=False, post__removed=False).first()
+            parent_id = Comment.objects.filter(pk=target_id).values_list("post_id", flat=True).first()
+            parent = Post.objects.select_for_update().filter(pk=parent_id, removed=False).first()
+            target = Comment.objects.filter(pk=target_id, removed=False).first() if parent else None
         if target is None:
             raise serializers.ValidationError({"targetId": f"That {target_type} doesn't exist."})
 
@@ -163,3 +200,4 @@ class ReportStatusSerializer(serializers.Serializer):
     """Payload for an admin resolving a report (FR-13): {status: "DISMISSED" | "ACTIONED"}."""
 
     status = serializers.ChoiceField(choices=[Report.Status.DISMISSED, Report.Status.ACTIONED])
+    allPending = serializers.BooleanField(default=False)

@@ -62,9 +62,18 @@ class Report(models.Model):
             models.UniqueConstraint(
                 fields=["reporter", "comment"], condition=Q(comment__isnull=False), name="unique_comment_report"
             ),
+            models.CheckConstraint(
+                condition=Q(reason__in=["misinformation", "spam", "harassment", "hate_speech", "violence", "nsfw", "copyright", "other"]),
+                name="report_valid_reason",
+            ),
+            models.CheckConstraint(
+                condition=Q(status="PENDING", resolved_by__isnull=True, resolved_at__isnull=True)
+                | Q(status__in=["DISMISSED", "ACTIONED"], resolved_at__isnull=False),
+                name="report_consistent_resolution",
+            ),
         ]
         indexes = [models.Index(fields=["status", "-created_at"], name="report_queue_idx")]
-        ordering = ["-created_at"]
+        ordering = ["-created_at", "-id"]
 
     @property
     def target_type(self) -> str:

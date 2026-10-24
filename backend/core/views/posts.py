@@ -160,12 +160,13 @@ class PostDetailView(APIView):
         post.save(update_fields=["removed", "removed_at", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @transaction.atomic
     def patch(self, request, pk):
         if not request.user.is_staff:
             raise PermissionDenied("Only an admin can restore a post.")
         if request.data.get("removed") is not False or len(request.data) != 1:
             raise ValidationError({"removed": "Send {\"removed\": false} to restore a post."})
-        post = get_object_or_404(Post, pk=pk)
+        post = get_object_or_404(Post.objects.select_for_update(), pk=pk)
         post.removed = False
         post.removed_at = None
         post.save(update_fields=["removed", "removed_at", "updated_at"])

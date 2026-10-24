@@ -166,7 +166,8 @@ class ReportGroupSerializerTests(APITestCase):
 
     def group(self, *statuses):
         reports = [
-            Report.objects.create(reporter=user, post=self.post, reason="spam", status=status)
+            Report.objects.create(reporter=user, post=self.post, reason="spam", status=status,
+                                  **({"resolved_by": self.carol, "resolved_at": timezone.now()} if status != "PENDING" else {}))
             for user, status in zip([self.alice, self.bob, self.carol], statuses)
         ]
         return ReportGroupSerializer(list(reversed(reports))).data
@@ -215,7 +216,8 @@ class AdminReportTestCase(APITestCase):
         self.comment = Comment.objects.create(post=self.post_a, author=self.author, body="A comment")
 
     def report(self, user, status="PENDING", age=timedelta(0), decided_age=None, **target):
-        report = Report.objects.create(reporter=user, reason="spam", status=status, **target)
+        report = Report.objects.create(reporter=user, reason="spam", status=status, **target,
+                                       **({"resolved_by": self.admin, "resolved_at": timezone.now()} if status != "PENDING" else {}))
         updates = {"created_at": timezone.now() - age}
         if decided_age is not None:
             updates.update(resolved_by=self.admin, resolved_at=timezone.now() - decided_age)
@@ -299,7 +301,7 @@ class AdminReportListTests(AdminReportTestCase):
             self.report(user, post=self.post_b)
             self.report(user, comment=self.comment)
         self.client.force_authenticate(self.admin)
-        with self.assertNumQueries(3):  # count, the page of items, their reports
+        with self.assertNumQueries(5):  # original 3 plus queue revision checks before and after reading
             self.client.get(self.URL)
 
 

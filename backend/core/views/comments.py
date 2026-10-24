@@ -83,11 +83,14 @@ class CommentDetailView(APIView):
         comment.save(update_fields=["removed", "removed_at", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @transaction.atomic
     def patch(self, request, pk):
         if not request.user.is_staff:
             raise PermissionDenied("Only an admin can restore a comment.")
         if request.data.get("removed") is not False or len(request.data) != 1:
             raise ValidationError({"removed": 'Send {"removed": false} to restore a comment.'})
+        post_id = get_object_or_404(Comment, pk=pk).post_id
+        get_object_or_404(Post.objects.select_for_update(), pk=post_id)
         comment = get_object_or_404(Comment, pk=pk)
         comment.removed = False
         comment.removed_at = None
