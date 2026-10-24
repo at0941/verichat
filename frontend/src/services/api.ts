@@ -1,12 +1,11 @@
 /**
- * API helpers that span several resources: search, and user lookups with a
- * mock fallback. Posts, comments, communities, users and auth each have their
- * own module (./posts, ./comments, ./communities, ./users, ./auth).
+ * API helpers that span several resources: search, and a simple user lookup.
+ * Posts, comments, communities, reports, users and auth each have their own
+ * module (./posts, ./comments, ./communities, ./reports, ./users, ./auth).
  */
 
 import type { Post, Community, User } from "../types";
 import { fetchCommunities } from "./communities";
-import { MOCK_USERS } from "./mockData";
 import { fetchPostPage } from "./posts";
 import { fetchUser as fetchApiUser } from "./users";
 
@@ -63,8 +62,5 @@ function rank<T>(items: T[], terms: string[], fields: (item: T) => [string, stri
 
 export async function fetchUser(userId: string): Promise<User | null> {
   const result = await fetchApiUser(userId);
-  if (result.data) return result.data;
-  // TODO: remove once the admin panel's reports come from the API. Its mock
-  // reports name mock users ("u1", ...) who don't exist in the database.
-  return MOCK_USERS.find((u) => u.id === userId) ?? null;
+  return result.data;
 }

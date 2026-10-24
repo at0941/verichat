@@ -1,5 +1,5 @@
-import { useState, useEffect, type SubmitEvent, type CSSProperties } from "react";
-import { submitReport, hasReported, type ReportReason } from "../services/reports";
+import { useState, useEffect, useRef, useId, type SubmitEvent, type CSSProperties } from "react";
+import { REPORT_DETAIL_MAX_LENGTH, hasReported, submitReport, type ReportReason } from "../services/reports";
 import { useAuth } from "../context/AuthContext";
 
 function useWindowWidth() {
@@ -70,36 +70,85 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
   const [reason, setReason] = useState<ReportReason | "">("");
   const [detail, setDetail] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<Step>("form");
   const [mounted, setMounted] = useState(false);
+  const [checking, setChecking] = useState(!!user);
+  const [checkTick, setCheckTick] = useState(0);
+  const pending = useRef(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const headingId = useId();
+  const detailId = useId();
   const windowWidth = useWindowWidth();
   const isMobile = windowWidth < 640;
 
   useEffect(() => {
     // Trigger enter animation after first paint
-    requestAnimationFrame(() => setMounted(true));
+    const frame = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(frame);
   }, []);
 
-  // Check if already reported and close on Escape
+  // Skip straight to "already reported" if the server says so
   useEffect(() => {
-    if (user && hasReported(targetId, user.id)) {
-      setStep("already_reported");
-    }
+    let cancelled = false;
+    setStep("form");
+    setReason("");
+    setDetail("");
+    setError(null);
+    setChecking(!!user);
+    if (!user) return;
+    hasReported(targetType, targetId).then((reported) => {
+      if (!cancelled) { if (reported) setStep("already_reported"); setChecking(false); }
+    }).catch(err => {
+      if (!cancelled) setError(err instanceof Error ? err.message : "Couldn't check whether you reported this.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [targetType, targetId, user, checkTick]);
+
+  // Close on Escape
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    dialog.current?.focus();
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !pending.current) { e.preventDefault(); closeRef.current(); }
+      if (e.key === "Tab") {
+        const controls = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]') ?? [])];
+        const first = controls[0], last = controls[controls.length - 1];
+        if (!first) { e.preventDefault(); return; }
+        if (!dialog.current?.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); return; }
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { e.preventDefault(); last?.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+      }
     }
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [targetId, user, onClose]);
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; if (previous?.isConnected) previous.focus(); };
+  }, []);
 
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (pending.current || checking || step !== "form") return;
     if (!user) { onClose(); onAuthRequired(); return; }
     if (!reason) return;
+    pending.current = true;
     setSubmitting(true);
-    await submitReport(targetType, targetId, reason, detail.trim(), user.id);
+    setError(null);
+    const result = await submitReport(targetType, targetId, reason, detail.trim());
+    pending.current = false;
     setSubmitting(false);
-    setStep("submitted");
+    if (!result.error) {
+      setStep("submitted");
+    } else if (result.error.message.includes("already reported")) {
+      // Reported from another tab, or the check above couldn't run
+      setStep("already_reported");
+    } else {
+      setError(result.error.message);
+    }
   }
 
   // Mobile: bottom sheet. Desktop: centered dialog.
@@ -145,10 +194,10 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
   return (
     /* Backdrop */
     <div
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && !pending.current) onClose(); }}
       style={backdropStyle}
     >
-      <div style={sheetStyle}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={headingId} tabIndex={-1} style={sheetStyle}>
         {/* Mobile drag handle */}
         {isMobile && (
           <div style={{ display: "flex", justifyContent: "center", paddingTop: "12px", paddingBottom: "4px" }}>
@@ -183,11 +232,13 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                 <line x1="4" y1="22" x2="4" y2="15" />
               </svg>
             </div>
-            <span style={{ fontFamily: "DM Serif Display, serif", fontSize: "16px" }}>
+            <span id={headingId} style={{ fontFamily: "DM Serif Display, serif", fontSize: "16px" }}>
               Report {targetType}
             </span>
           </div>
           <button
+            aria-label="Close report dialog"
+            disabled={submitting}
             onClick={onClose}
             style={{
               width: "28px",
@@ -212,6 +263,8 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
         </div>
 
         <div style={{ padding: isMobile ? "14px 16px 24px" : "18px 20px 20px" }}>
+          {checking && !error && <p role="status">Checking report status…</p>}
+          {checking && error && <div role="alert"><p>{error}</p><button onClick={() => setCheckTick(t => t + 1)}>Retry status check</button></div>}
           {step === "already_reported" && (
             <AlreadyReported onClose={onClose} />
           )}
@@ -222,6 +275,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
 
           {step === "form" && (
             <form onSubmit={handleSubmit}>
+              <fieldset disabled={submitting || checking} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               {/* Target preview */}
               <div
                 style={{
@@ -290,12 +344,14 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
 
               {/* Optional detail */}
               <div style={{ marginBottom: "18px" }}>
-                <label style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#6b6b78", letterSpacing: "0.08em", textTransform: "uppercase", fontFamily: "JetBrains Mono, monospace", marginBottom: "6px" }}>
+                <label htmlFor={detailId} style={{ display: "block", fontSize: "11px", fontWeight: 600, color: "#6b6b78", letterSpacing: "0.08em", textTransform: "uppercase", fontFamily: "JetBrains Mono, monospace", marginBottom: "6px" }}>
                   Additional detail <span style={{ fontWeight: 400, textTransform: "none", letterSpacing: 0 }}>(optional)</span>
                 </label>
                 <textarea
+                  id={detailId}
+                  maxLength={REPORT_DETAIL_MAX_LENGTH}
                   value={detail}
-                  onChange={(e) => setDetail(e.target.value.slice(0, 500))}
+                  onChange={(e) => setDetail(e.target.value.slice(0, REPORT_DETAIL_MAX_LENGTH))}
                   placeholder="Any context that helps moderators understand the issue…"
                   rows={3}
                   style={{
@@ -314,9 +370,15 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                   }}
                 />
                 <div style={{ fontSize: "10px", color: "#6b6b78", textAlign: "right", marginTop: "3px", fontFamily: "JetBrains Mono, monospace" }}>
-                  {detail.length}/500
+                  {detail.length}/{REPORT_DETAIL_MAX_LENGTH}
                 </div>
               </div>
+
+              {error && !checking && (
+                <p role="alert" style={{ fontSize: "12px", color: "#ef4444", margin: "0 0 12px" }}>
+                  {error}
+                </p>
+              )}
 
               {/* Actions */}
               <div style={{ display: "flex", gap: "8px", justifyContent: "flex-end" }}>
@@ -325,7 +387,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                 </button>
                 <button
                   type="submit"
-                  disabled={!reason || submitting}
+                  disabled={!reason || submitting || checking}
                   style={{
                     ...submitBtn,
                     opacity: !reason || submitting ? 0.5 : 1,
@@ -346,6 +408,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
                   )}
                 </button>
               </div>
+              </fieldset>
             </form>
           )}
         </div>
@@ -356,7 +419,7 @@ export default function ReportModal({ targetType, targetId, targetSnippet, onClo
 
 function Submitted({ targetType, onClose }: { targetType: string; onClose: () => void }) {
   return (
-    <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
+    <div role="status" style={{ textAlign: "center", padding: "8px 0 4px" }}>
       <div
         style={{
           width: "48px",
@@ -389,7 +452,7 @@ function Submitted({ targetType, onClose }: { targetType: string; onClose: () =>
 
 function AlreadyReported({ onClose }: { onClose: () => void }) {
   return (
-    <div style={{ textAlign: "center", padding: "8px 0 4px" }}>
+    <div role="status" style={{ textAlign: "center", padding: "8px 0 4px" }}>
       <div
         style={{
           width: "48px",
@@ -411,7 +474,7 @@ function AlreadyReported({ onClose }: { onClose: () => void }) {
         Already reported
       </h3>
       <p style={{ fontSize: "13px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: "0 0 20px" }}>
-        You"ve already submitted a report for this content. Moderators will review it.
+        You've already submitted a report for this content. Moderators will review it.
       </p>
       <button onClick={onClose} style={{ ...submitBtn, width: "100%" }}>
         Close
