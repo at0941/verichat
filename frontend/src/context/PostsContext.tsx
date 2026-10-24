@@ -63,6 +63,7 @@ interface Browse {
   query: FeedQuery;
   nextPage: number;
   asOf?: string;
+  hasMore?: boolean;
 }
 
 export function PostsProvider({ children }: { children: ReactNode }) {
@@ -84,6 +85,8 @@ export function PostsProvider({ children }: { children: ReactNode }) {
     setLoadingPosts(true);
     setLoadingMore(false);
     setPostsError(null);
+    setPosts([]);
+    setHasMore(false);
 
     const result = await fetchPostPage(current.query);
     if (browse.current !== current) return;
@@ -93,6 +96,7 @@ export function PostsProvider({ children }: { children: ReactNode }) {
     } else {
       current.nextPage = 2;
       current.asOf = result.data.asOf;
+      current.hasMore = result.data.hasMore;
       setPosts(result.data.posts);
       setHasMore(result.data.hasMore);
     }
@@ -101,9 +105,10 @@ export function PostsProvider({ children }: { children: ReactNode }) {
 
   const loadMore = useCallback(async () => {
     const current = browse.current;
-    if (fetchingMore.current || !current.asOf) return;
+    if (fetchingMore.current || !current.asOf || !current.hasMore) return;
     fetchingMore.current = true;
     setLoadingMore(true);
+    setPostsError(null);
 
     const result = await fetchPostPage(current.query, current.nextPage, current.asOf);
     if (browse.current !== current) return;
@@ -114,8 +119,9 @@ export function PostsProvider({ children }: { children: ReactNode }) {
       return;
     }
     current.nextPage += 1;
+    current.hasMore = result.data.hasMore;
     setHasMore(result.data.hasMore);
-    // Votes cast meanwhile can still nudge a post across a page boundary; skip any already shown.
+    // Also avoid duplicates if an item was inserted locally after submitting it.
     setPosts((prev) => {
       const shown = new Set(prev.map((p) => p.id));
       return [...prev, ...result.data.posts.filter((p) => !shown.has(p.id))];

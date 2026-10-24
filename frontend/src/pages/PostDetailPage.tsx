@@ -24,6 +24,8 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   const [post, setPost] = useState<Post | null>(null);
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadTick, setLoadTick] = useState(0);
   const [commentBody, setCommentBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [replyTo, setReplyTo] = useState<string | null>(null);
@@ -36,13 +38,28 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
-    Promise.all([getPost(postId), getComments(postId)]).then(([p, c]) => {
-      setPost(p);
-      setComments(c);
-      setLoading(false);
-    });
-  }, [postId, getPost, getComments]);
+    setPost(null);
+    setComments([]);
+    setLoadError(null);
+    async function load() {
+      try {
+        const p = await getPost(postId);
+        if (cancelled) return;
+        const c = p && !p.removed ? await getComments(postId) : [];
+        if (cancelled) return;
+        setPost(p);
+        setComments(c);
+      } catch (err) {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : "Couldn't load this thread.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [postId, getPost, getComments, loadTick]);
 
   // A post just submitted lands here while its fact-check is still running:
   // keep asking until the verdict is in, then show it with its explanation.
@@ -72,6 +89,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
 
   /** Send a comment or reply; returns whether it went through. Errors show above the thread. */
   async function postComment(body: string, parentId: string | null): Promise<boolean> {
+    if (submitting) return false;
     setSubmitting(true);
     setCommentError(null);
     try {
@@ -92,18 +110,19 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
     if (!user) { onAuthRequired(); return; }
     const totals = await castCommentVote(commentId, vote);
     if (totals) setComments((prev) => prev.map((c) => (c.id === commentId ? { ...c, ...totals } : c)));
+    else setCommentError("Couldn't save your vote. Please try again.");
   }
 
   async function handleRemoveComment(id: string) {
     const result = await removeComment(id);
-    if (result.error) return;
+    if (result.error) { setCommentError(result.error.message); return; }
     setComments((prev) => prev.map((c) => (c.id === id ? { ...c, removed: true, removedAt: new Date().toISOString() } : c)));
     setPost((p) => (p ? { ...p, commentCount: Math.max(0, p.commentCount - 1) } : p));
   }
 
   async function handleRestoreComment(id: string) {
     const result = await restoreComment(id);
-    if (result.error) return;
+    if (result.error) { setCommentError(result.error.message); return; }
     setComments((prev) => prev.map((c) => (c.id === id ? result.data : c)));
     setPost((p) => (p ? { ...p, commentCount: p.commentCount + 1 } : p));
   }
@@ -119,6 +138,10 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
     );
   }
 
+  if (loadError) {
+    return <div role="alert"><p>{loadError}</p><button onClick={() => setLoadTick(t => t + 1)}>Retry loading thread</button></div>;
+  }
+
   if (!post) {
     return (
       <div style={{ maxWidth: "720px", margin: "0 auto", padding: "48px 16px", textAlign: "center" }}>
@@ -131,6 +154,10 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
         </button>
       </div>
     );
+  }
+
+  if (post.removed) {
+    return <PostCard post={post} onNavigate={onNavigate} onAuthRequired={onAuthRequired} onPostChange={setPost} />;
   }
 
   const thread = buildThread(comments);
@@ -388,7 +415,7 @@ function CommentNode({
 
   async function handleReply(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!replyBody.trim()) return;
+    if (submitting || !replyBody.trim()) return;
     setSubmitting(true);
     if (await onReply(replyBody, comment.id)) setReplyBody("");
     setSubmitting(false);

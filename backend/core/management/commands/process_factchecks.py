@@ -22,8 +22,8 @@ class Command(BaseCommand):
                         return
                     time.sleep(sleep)
                     continue
-                # TODO: decide whether to pause between jobs to stay under the
-                # provider's requests-per-minute limit (Gemini free tier is low).
+                # No pause between jobs: a job that hits the provider's rate limit goes
+                # back in the queue until its Retry-After or back-off has passed (process()).
                 factcheck_queue.process(job)
                 job.refresh_from_db()
                 self.stdout.write(f"#{job.pk}: {job.status} {job.verdict}".rstrip())

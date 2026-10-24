@@ -26,8 +26,8 @@ CLAIMS_SCHEMA = {
 # The reply's shape is enforced by CLAIMS_SCHEMA, so this prompt only says what
 # belongs in the list. Same injection defences as VERDICT_PROMPT (see below):
 # the post sits inside tags, the rules say it is data, and they are repeated
-# after it. Callers must strip "<post_title>", "</post_title>", "<post_body>" and
-# "</post_body>" from the title and body first.
+# after it. Callers must escape < and > in the title and body first
+# (pipeline._escape_tags).
 #
 # Each claim becomes a Fact Check Tools API search, so claims are rewritten the
 # way a fact-checker would word them: short, neutral, self-contained.
@@ -130,8 +130,8 @@ VERDICT_SCHEMA = {
 #   4. VERDICT_SCHEMA limits the reply to three fields, and parse_outcome()
 #      validates them again, so even a successful injection can only pick one
 #      of the three verdicts
-# Callers must also strip those three tags from the filled-in text so a post or
-# web page can't close a tag and "escape" its data block.
+# Callers must also escape < and > in the filled-in text (pipeline._escape_tags)
+# so a post or web page can't close a tag and break out of its data block.
 # Fill with VERDICT_PROMPT.format(claims=..., evidence=..., web_results=...), e.g.
 # numbered lists; use NONE_FOUND for an empty tier.
 # No examples of the JSON reply here: their braces would need doubling for

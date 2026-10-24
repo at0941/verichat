@@ -156,6 +156,48 @@ export interface ApiComment {
   removedAt: string | null;
 }
 
+/** One report inside a reported item (core.serializers.ReportInGroupSerializer). */
+export interface ApiReport {
+  id: number;
+  reason: string;
+  detail: string;
+  reportedBy: string | null; // null once the reporter's account is deleted
+  status: "PENDING" | "DISMISSED" | "ACTIONED";
+  createdAt: string;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+}
+
+/** One reported post or comment with all its reports (core.serializers.ReportGroupSerializer). */
+export interface ApiReportGroup {
+  pendingReportId?: number | null;
+  nextReportCursor?: string | null;
+  targetType: "post" | "comment";
+  targetId: number;
+  target: {
+    postId: number; // the post itself, or the comment's post
+    title: string | null; // posts only
+    body: string;
+    authorUsername: string | null;
+    removed: boolean;
+  };
+  status: "PENDING" | "DISMISSED" | "ACTIONED";
+  reportCount: number;
+  latestReportAt: string;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  reports: ApiReport[];
+}
+
+/** One page of the admin report queue (GET /api/admin/reports/). */
+export interface ApiReportQueuePage {
+  revision?: string;
+  count: number; // reported items, not reports
+  next: string | null;
+  previous: string | null;
+  results: ApiReportGroup[];
+}
+
 /** One page of the feed (GET /api/posts/). */
 export interface ApiPostPage {
   count: number;

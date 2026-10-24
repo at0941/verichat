@@ -1,3 +1,4 @@
+from django.db.models import Q
 from rest_framework import generics
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
@@ -8,6 +9,14 @@ from ..models import FactCheck
 from ..serializers import FactCheckSerializer, FactCheckSummarySerializer
 
 MAX_SUMMARY_IDS = 50  # two pages of the feed
+
+
+def visible_checks(user):
+    checks = FactCheck.objects.all()
+    if not user.is_staff:
+        # A shared result remains public while at least one linked post is public.
+        checks = checks.filter(Q(posts__removed=False) | Q(posts__isnull=True)).distinct()
+    return checks
 
 # Read-only on purpose: checks are only ever started by a post action
 # (factcheck_queue.enqueue), never by clients directly. For development,
@@ -26,7 +35,7 @@ class FactCheckListView(APIView):
 
     def get(self, request):
         ids = _parse_ids(request.query_params.get("ids", ""))
-        jobs = FactCheck.objects.in_bulk(ids)
+        jobs = visible_checks(request.user).in_bulk(ids)
         return Response(FactCheckSummarySerializer([jobs[pk] for pk in ids if pk in jobs], many=True).data)
 
 
@@ -38,8 +47,10 @@ class FactCheckDetailView(generics.RetrieveAPIView):
     """
 
     permission_classes = [AllowAny]
-    queryset = FactCheck.objects.all()
     serializer_class = FactCheckSerializer
+
+    def get_queryset(self):
+        return visible_checks(self.request.user)
 
 
 def _parse_ids(raw: str) -> list[int]:

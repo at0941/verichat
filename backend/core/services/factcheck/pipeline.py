@@ -19,9 +19,6 @@ from .providers import LLMProvider, get_provider
 from .types import Claim, Evidence, FactCheckError, FactCheckOutcome, Verdict
 from .web_search import search_web
 
-# Tags of VERDICT_PROMPT's data blocks; stripped from the text that goes inside them
-VERDICT_TAGS = ("claims", "evidence", "web_results")
-
 MAX_EXPLANATION_LENGTH = 600  # a few sentences; longer replies are cut, not rejected
 MAX_CLAIM_LENGTH = 300  # claims become search queries; anything longer is the model misbehaving
 # A verdict resting only on web results can't claim the certainty a published fact-check gives
@@ -47,10 +44,7 @@ def extract_claims(provider: LLMProvider, title: str, body: str) -> list[Claim]:
     The reply is cleaned rather than trusted: non-strings and blanks are dropped,
     whitespace is normalised, near-duplicates are merged and the count is capped.
     """
-    tags = ("post_title", "post_body")
-    prompt = CLAIMS_PROMPT.format(
-        max_claims=MAX_CLAIMS, title=_strip_tags(title, *tags), body=_strip_tags(body, *tags)
-    )
+    prompt = CLAIMS_PROMPT.format(max_claims=MAX_CLAIMS, title=_escape_tags(title), body=_escape_tags(body))
     data = provider.generate_json(prompt, CLAIMS_SCHEMA)
 
     raw = data.get("claims")
@@ -175,10 +169,10 @@ def _describe_web_result(item: Evidence, claim_number: int | None) -> str:
 def _prompt_text(text: str) -> str:
     """Make claim/evidence text safe for one line of VERDICT_PROMPT.
 
-    Strips the prompt's own tags so the text can't close its data block, and
-    collapses newlines so it can't start a fake line of the numbered list.
+    Escapes tags so the text can't close its data block, and collapses
+    newlines so it can't start a fake line of the numbered list.
     """
-    return " ".join(_strip_tags(text, *VERDICT_TAGS).split())
+    return " ".join(_escape_tags(text).split())
 
 
 def parse_outcome(
@@ -217,8 +211,12 @@ def parse_outcome(
     return FactCheckOutcome(verdict, confidence, explanation, sources=[*evidence, *web], claims=list(claims))
 
 
-def _strip_tags(text: str, *names: str) -> str:
-    """Remove <name> and </name> so user text can't close the prompt tag it sits in."""
-    for name in names:
-        text = text.replace(f"<{name}>", "").replace(f"</{name}>", "")
-    return text
+def _escape_tags(text: str) -> str:
+    """Swap < and > for look-alikes so user or web text can't open or close a prompt tag.
+
+    Removing the prompt's own tags isn't enough: removal can be nested
+    ("</post_bo</post_body>dy>" leaves "</post_body>") and misses variants such
+    as "</POST_BODY>". Without < and > no tag can be written at all, and the
+    full-width signs still read as less-than and greater-than.
+    """
+    return text.replace("<", "＜").replace(">", "＞")

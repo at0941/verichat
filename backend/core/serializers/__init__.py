@@ -3,6 +3,7 @@ from .comment import CommentCreateSerializer, CommentSerializer, CommentVoteSeri
 from .community import CommunitySerializer
 from .fact_check import FactCheckSerializer, FactCheckSummarySerializer
 from .post import PostCreateSerializer, PostSerializer, PostVoteSerializer
+from .report import ReportCreateSerializer, ReportGroupSerializer, ReportSerializer, ReportStatusSerializer
 from .user import ProfilePictureSerializer, ProfileUpdateSerializer, PublicUserSerializer, UserSerializer
 
 __all__ = [
@@ -20,5 +21,9 @@ __all__ = [
     "ProfileUpdateSerializer",
     "PublicUserSerializer",
     "RegisterSerializer",
+    "ReportCreateSerializer",
+    "ReportGroupSerializer",
+    "ReportSerializer",
+    "ReportStatusSerializer",
     "UserSerializer",
 ]

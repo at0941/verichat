@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { hashForPage, pageFromHash } from "./routing";
 import { ThemeProvider } from "./context/ThemeContext";
 import { AuthProvider } from "./context/AuthContext";
 import { PostsProvider } from "./context/PostsContext";
@@ -15,15 +16,26 @@ import SearchPage from "./pages/SearchPage";
 import type { Page } from "./types";
 
 export default function App() {
-  const [page, setPage] = useState<Page>({ name: "feed" });
+  const [page, setPage] = useState<Page>(() => pageFromHash(window.location.hash));
+
+  useEffect(() => {
+    const sync = () => setPage(pageFromHash(window.location.hash));
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, []);
 
   function navigate(next: Page) {
     setPage(next);
+    if (window.location.hash !== hashForPage(next)) window.history.pushState(null, "", hashForPage(next));
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function requireAuth() {
-    setPage({ name: "auth", mode: "login" });
+    navigate({ name: "auth", mode: "login" });
   }
 
   const hideNav = page.name === "auth";
@@ -41,7 +53,7 @@ export default function App() {
                   <FeedPage onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "post" && (
-                  <PostDetailPage postId={page.postId} onNavigate={navigate} onAuthRequired={requireAuth} />
+                  <PostDetailPage key={page.postId} postId={page.postId} onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "auth" && (
                   <AuthPage mode={page.mode} onNavigate={navigate} />
@@ -53,7 +65,7 @@ export default function App() {
                   <CommunityPage communityId={page.communityId} onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "profile" && (
-                  <ProfilePage userId={page.userId} onNavigate={navigate} onAuthRequired={requireAuth} />
+                  <ProfilePage key={page.userId} userId={page.userId} onNavigate={navigate} onAuthRequired={requireAuth} />
                 )}
                 {page.name === "search" && (
                   <SearchPage query={page.query} onNavigate={navigate} onAuthRequired={requireAuth} />

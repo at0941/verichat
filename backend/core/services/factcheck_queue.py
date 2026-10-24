@@ -5,10 +5,11 @@ pipeline in services/factcheck stays Django-free; this module is the glue
 between it and the database.
 """
 
+import hashlib
 import logging
 from datetime import timedelta
 
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -25,16 +26,20 @@ STUCK_AFTER = timedelta(minutes=10)
 REUSE_WINDOW = timedelta(days=7)  # identical text checked more recently than this isn't re-checked
 
 
+@transaction.atomic
 def enqueue(title: str, body: str, requested_by=None) -> FactCheck:
     """Return a job for this text: an existing one if possible, else a new PENDING one.
 
     Identical text reuses a job that is still queued or running, or one that
     finished within REUSE_WINDOW, instead of spending quota checking it again.
     FAILED jobs and older results are never reused, so the text gets a fresh check.
-
-    TODO: once Post exists, take the post instead and link it.
     """
     title, body = title.strip(), body.strip()
+    # Serialize identical submissions across communities. Only workers call AI services.
+    if connection.vendor == "postgresql":
+        key = int.from_bytes(hashlib.sha256(f"{len(title)}:{title}{body}".encode()).digest()[:8], "big", signed=True)
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [key])
 
     reusable = FactCheck.objects.filter(title=title, body=body).filter(
         Q(status__in=[FactCheck.Status.PENDING, FactCheck.Status.RUNNING])

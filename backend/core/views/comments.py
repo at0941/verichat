@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -45,8 +46,9 @@ class PostCommentListView(APIView):
             self.throttle_scope = "comment"
         return super().get_throttles()
 
+    @transaction.atomic
     def post(self, request, post_id):
-        post = get_object_or_404(Post, pk=post_id, removed=False)
+        post = get_object_or_404(Post.objects.select_for_update(), pk=post_id, removed=False)
         serializer = CommentCreateSerializer(data=request.data, context={"post": post})
         serializer.is_valid(raise_exception=True)
         comment = serializer.save(post=post, author=request.user)
@@ -69,7 +71,10 @@ class CommentDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def delete(self, request, pk):
+        post_id = get_object_or_404(Comment, pk=pk).post_id
+        get_object_or_404(Post.objects.select_for_update(), pk=post_id)
         comment = get_object_or_404(Comment, pk=pk, removed=False)
         if comment.author_id != request.user.id and not request.user.is_staff:
             raise PermissionDenied("Only the comment's author or an admin can remove it.")
@@ -78,11 +83,14 @@ class CommentDetailView(APIView):
         comment.save(update_fields=["removed", "removed_at", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @transaction.atomic
     def patch(self, request, pk):
         if not request.user.is_staff:
             raise PermissionDenied("Only an admin can restore a comment.")
         if request.data.get("removed") is not False or len(request.data) != 1:
             raise ValidationError({"removed": 'Send {"removed": false} to restore a comment.'})
+        post_id = get_object_or_404(Comment, pk=pk).post_id
+        get_object_or_404(Post.objects.select_for_update(), pk=post_id)
         comment = get_object_or_404(Comment, pk=pk)
         comment.removed = False
         comment.removed_at = None
@@ -102,11 +110,14 @@ class CommentVoteView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request, pk):
         serializer = CommentVoteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         direction = serializer.validated_data["direction"]
-        comment = get_object_or_404(Comment, pk=pk, removed=False, post__removed=False)
+        post_id = get_object_or_404(Comment, pk=pk).post_id
+        get_object_or_404(Post.objects.select_for_update(), pk=post_id, removed=False)
+        comment = get_object_or_404(Comment, pk=pk, removed=False)
 
         if direction == 0:
             CommentVote.objects.filter(user=request.user, comment=comment).delete()
