@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../components/Toast";
@@ -102,7 +102,7 @@ function CommunityPageContent({ communityId, onNavigate, onAuthRequired }: Props
 
   if (communitiesError) {
     return (
-      <div role="alert">
+      <div role="alert" className="community-page" style={{ maxWidth: "720px", margin: "0 auto", padding: "24px 16px" }}>
         <p>{communitiesError}</p>
         <button onClick={() => setReload((value) => value + 1)} style={primaryBtn}>Retry communities</button>
       </div>
@@ -126,51 +126,53 @@ function CommunityPageContent({ communityId, onNavigate, onAuthRequired }: Props
   }
 
   return (
-    <SidebarLayout
-      sidebar={
-        <>
-          {community && <AboutCard community={community} posts={communityPosts} onCreatePost={handleCreatePost} />}
-          <CommunitiesCard communities={communities ?? []} activeId={communityId} onNavigate={onNavigate} />
-          <FactCheckCard />
-          <RulesCard />
-        </>
-      }
-    >
-      <button onClick={() => onNavigate({ name: "feed" })} style={backBtn}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <polyline points="15 18 9 12 15 6" />
-        </svg>
-        All posts
-      </button>
+    <div className="community-page">
+      <SidebarLayout
+        sidebar={
+          <>
+            {community && <AboutCard community={community} posts={communityPosts} onCreatePost={handleCreatePost} />}
+            <CommunitiesCard communities={communities ?? []} activeId={communityId} onNavigate={onNavigate} />
+            <FactCheckCard />
+            <RulesCard />
+          </>
+        }
+      >
+        <button onClick={() => onNavigate({ name: "feed" })} style={backBtn}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+          All posts
+        </button>
 
-      {community ? (
-        <CommunityHeader
-          community={community}
-          onCreatePost={handleCreatePost}
-          onToggleMembership={handleToggleMembership}
-          membershipPending={membershipPending}
+        {community ? (
+          <CommunityHeader
+            community={community}
+            onCreatePost={handleCreatePost}
+            onToggleMembership={handleToggleMembership}
+            membershipPending={membershipPending}
+          />
+        ) : (
+          <HeaderSkeleton />
+        )}
+
+        <SortBar
+          value={sort}
+          onChange={setSort}
+          summary={loadingPosts ? undefined : `${communityPosts.length} post${communityPosts.length === 1 ? "" : "s"}`}
         />
-      ) : (
-        <HeaderSkeleton />
-      )}
-
-      <SortBar
-        value={sort}
-        onChange={setSort}
-        summary={loadingPosts ? undefined : `${communityPosts.length} post${communityPosts.length === 1 ? "" : "s"}`}
-      />
-      <PostList
-        posts={communityPosts}
-        loading={loadingPosts}
-        error={postsError}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={loadMore}
-        onNavigate={onNavigate}
-        onAuthRequired={onAuthRequired}
-        emptyMessage={`No posts in r/${community?.name ?? "this community"} yet. Start the conversation.`}
-      />
-    </SidebarLayout>
+        <PostList
+          posts={communityPosts}
+          loading={loadingPosts}
+          error={postsError}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
+          onLoadMore={loadMore}
+          onNavigate={onNavigate}
+          onAuthRequired={onAuthRequired}
+          emptyMessage={`No posts in r/${community?.name ?? "this community"} yet. Start the conversation.`}
+        />
+      </SidebarLayout>
+    </div>
   );
 }
 
@@ -185,6 +187,22 @@ function CommunityHeader({
   onToggleMembership: () => void;
   membershipPending: boolean;
 }) {
+  const membershipHelpId = useId();
+  const membershipButton = useRef<HTMLButtonElement>(null);
+  const restoreMembershipFocus = useRef(false);
+  const wasMembershipPending = useRef(false);
+
+  useEffect(() => {
+    const completed = wasMembershipPending.current && !membershipPending;
+    wasMembershipPending.current = membershipPending;
+    if (!completed || !restoreMembershipFocus.current) return;
+    // Native disabled buttons lose focus. Restore it unless the viewer moved
+    // to another control while waiting; never steal that control's focus.
+    if (document.activeElement === document.body) {
+      membershipButton.current?.focus({ preventScroll: true });
+    }
+    restoreMembershipFocus.current = false;
+  }, [membershipPending]);
   return (
     <div
       style={{
@@ -205,7 +223,7 @@ function CommunityHeader({
         <div style={{ marginTop: "-24px", borderRadius: "50%", border: "3px solid var(--card)" }}>
           <CommunityIcon community={community} size={52} />
         </div>
-        <div style={{ flex: 1, minWidth: "180px" }}>
+        <div style={{ flex: "1 1 160px", minWidth: 0 }}>
           <h1 style={{ fontFamily: "DM Serif Display, serif", fontSize: "22px", fontWeight: 400, margin: "8px 0 0" }}>
             r/{community.name}
           </h1>
@@ -213,16 +231,27 @@ function CommunityHeader({
             {formatNum(community.memberCount)} members
           </div>
         </div>
-        <div style={{ display: "flex", gap: "8px" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
           <button
-            onClick={onToggleMembership}
+            ref={membershipButton}
+            onClick={() => {
+              restoreMembershipFocus.current = document.activeElement === membershipButton.current;
+              onToggleMembership();
+            }}
             disabled={membershipPending}
             aria-pressed={community.isMember}
             aria-busy={membershipPending}
+            aria-describedby={membershipHelpId}
             style={{ ...(community.isMember ? ghostBtn : primaryBtn), opacity: membershipPending ? 0.6 : 1 }}
           >
             {community.isMember ? "Joined" : "Join"}
           </button>
+          <span id={membershipHelpId} className="sr-only">
+            {community.isMember ? "Leave this community" : "Join this community"}
+          </span>
+          <span role="status" className="sr-only">
+            {membershipPending ? "Updating membership…" : ""}
+          </span>
           <button onClick={onCreatePost} style={community.isMember ? primaryBtn : ghostBtn}>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
               <line x1="12" y1="5" x2="12" y2="19" />
@@ -310,16 +339,19 @@ function VerdictCount({ color, label, count }: { color: string; label: string; c
 
 function HeaderSkeleton() {
   return (
-    <div
-      aria-hidden="true"
-      style={{
-        height: "150px",
-        background: "var(--card)",
-        border: "1px solid var(--border)",
-        borderRadius: "8px",
-        marginBottom: "12px",
-      }}
-    />
+    <div role="status">
+      <span className="sr-only">Loading community…</span>
+      <div
+        aria-hidden="true"
+        style={{
+          height: "150px",
+          background: "var(--card)",
+          border: "1px solid var(--border)",
+          borderRadius: "8px",
+          marginBottom: "12px",
+        }}
+      />
+    </div>
   );
 }
 
@@ -339,6 +371,8 @@ const backBtn: CSSProperties = {
 
 // The secondary action: "Joined" once you're in, or "Post here" until you join
 const ghostBtn: CSSProperties = {
+  minHeight: "44px",
+  minWidth: "44px",
   display: "inline-flex",
   alignItems: "center",
   gap: "6px",
@@ -355,6 +389,8 @@ const ghostBtn: CSSProperties = {
 };
 
 const primaryBtn: CSSProperties = {
+  minHeight: "44px",
+  minWidth: "44px",
   display: "inline-flex",
   alignItems: "center",
   gap: "6px",
