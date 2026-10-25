@@ -9,7 +9,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest"
 import PostCard from "./PostCard"
 import type { Post } from "../types"
-const mocks = vi.hoisted(() => ({ vote: vi.fn(), toast: vi.fn() }))
+const mocks = vi.hoisted(() => ({ vote: vi.fn(), toast: vi.fn(), remove: vi.fn() }))
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ user: { id: "1" } }),
 }))
@@ -17,6 +17,7 @@ vi.mock("../context/PostsContext", () => ({
   usePosts: () => ({ castVote: mocks.vote, updatePost: vi.fn() }),
 }))
 vi.mock("./Toast", () => ({ useToast: () => ({ show: mocks.toast }) }))
+vi.mock("../services/posts", () => ({ removePost: mocks.remove, restorePost: vi.fn() }))
 const post: Post = {
   id: "1",
   title: "A link",
@@ -64,4 +65,22 @@ it("announces failed votes without changing the displayed score", async () => {
     ),
   )
   expect(screen.getByText("0", { exact: true })).toBeTruthy()
+})
+
+it("lets an author delete their own post after confirming inline", async () => {
+  mocks.remove.mockResolvedValue({ data: null, error: null })
+  const confirm = vi.spyOn(window, "confirm")
+  render(<PostCard post={post} {...props} />)
+
+  fireEvent.click(screen.getByTitle("Delete your post"))
+  expect(screen.getByText("Delete this post?")).toBeTruthy()
+  expect(mocks.remove).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole("button", { name: "cancel" }))
+  expect(screen.queryByText("Delete this post?")).toBeNull()
+
+  fireEvent.click(screen.getByTitle("Delete your post"))
+  fireEvent.click(screen.getByRole("button", { name: "yes, delete" }))
+  await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith("1"))
+  expect(confirm).not.toHaveBeenCalled()
 })
