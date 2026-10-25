@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { usePosts } from "../context/PostsContext";
 import { useAuth } from "../context/AuthContext";
 import { useToast } from "../components/Toast";
-import { fetchCommunities, joinCommunity, leaveCommunity } from "../services/communities";
+import { fetchCommunityList, joinCommunity, leaveCommunity } from "../services/communities";
 import PostList from "../components/PostList";
 import SidebarLayout from "../components/SidebarLayout";
 import SortBar, { useSortPreference } from "../components/SortBar";
@@ -23,20 +23,46 @@ interface Props {
 }
 
 export default function CommunityPage({ communityId, onNavigate, onAuthRequired }: Props) {
+  const { user } = useAuth();
+  // Personal state and outstanding requests belong to this viewer and page.
+  return (
+    <CommunityPageContent
+      key={`${user?.id ?? "anonymous"}:${communityId}`}
+      {...{ communityId, onNavigate, onAuthRequired }}
+    />
+  );
+}
+
+function CommunityPageContent({ communityId, onNavigate, onAuthRequired }: Props) {
   const { posts, loadingPosts, loadPosts, loadMore, hasMore, loadingMore, postsError } = usePosts();
   const { user } = useAuth();
   const toast = useToast();
   const [sort, setSort] = useSortPreference();
   const [communities, setCommunities] = useState<Community[] | null>(null);
+  const [communitiesError, setCommunitiesError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     loadPosts(sort, communityId);
   }, [sort, communityId, loadPosts]);
 
-  // Refetch when the user signs in or out, so isMember matches whoever is looking
+  // The keyed page reloads membership for each viewer and ignores departed requests.
+  const active = useRef(false);
+  const pending = useRef(false);
   useEffect(() => {
-    fetchCommunities().then(setCommunities);
-  }, [user?.id]);
+    active.current = true;
+    let cancelled = false;
+    setCommunitiesError(null);
+    fetchCommunityList().then((result) => {
+      if (cancelled) return;
+      if (result.error) setCommunitiesError(result.error.message);
+      else setCommunities(result.data);
+    });
+    return () => {
+      cancelled = true;
+      active.current = false;
+    };
+  }, [reload]);
 
   // The posts list is shared with the feed, so ignore anything from another
   // community while this page's request is still loading.
@@ -52,11 +78,18 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
 
   async function handleToggleMembership() {
     if (!user) return onAuthRequired();
-    if (!community || membershipPending) return;
+    if (!community || pending.current) return;
+    pending.current = true;
     setMembershipPending(true);
     const result = community.isMember ? await leaveCommunity(community.id) : await joinCommunity(community.id);
+    if (!active.current) return;
+    pending.current = false;
     setMembershipPending(false);
     if (result.error) {
+      if (result.error.code === "401") {
+        setCommunities((prev) => prev && prev.map((c) => ({ ...c, isMember: false })));
+        onAuthRequired();
+      }
       toast.show(result.error.message, "error");
       return;
     }
@@ -65,6 +98,15 @@ export default function CommunityPage({ communityId, onNavigate, onAuthRequired 
     const { isMember, memberCount } = result.data;
     setCommunities((prev) => prev && prev.map((c) => (c.id === community.id ? { ...c, isMember, memberCount } : c)));
     toast.show(isMember ? `Joined r/${community.name}` : `Left r/${community.name}`, isMember ? "success" : "info");
+  }
+
+  if (communitiesError) {
+    return (
+      <div role="alert">
+        <p>{communitiesError}</p>
+        <button onClick={() => setReload((value) => value + 1)} style={primaryBtn}>Retry communities</button>
+      </div>
+    );
   }
 
   if (communities && !community) {
@@ -176,6 +218,7 @@ function CommunityHeader({
             onClick={onToggleMembership}
             disabled={membershipPending}
             aria-pressed={community.isMember}
+            aria-busy={membershipPending}
             style={{ ...(community.isMember ? ghostBtn : primaryBtn), opacity: membershipPending ? 0.6 : 1 }}
           >
             {community.isMember ? "Joined" : "Join"}

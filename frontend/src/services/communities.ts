@@ -26,8 +26,14 @@ export function toCommunity(api: ApiCommunity): Community {
 
 /** Every community, by name. Empty if they can't be fetched, so sidebars and pickers just show none. */
 export async function fetchCommunities(): Promise<Community[]> {
+  const result = await fetchCommunityList();
+  return result.data ?? [];
+}
+
+/** Preserve errors for pages that distinguish failure from an empty list. */
+export async function fetchCommunityList(): Promise<ApiResult<Community[]>> {
   const result = await apiFetch<ApiCommunity[]>("/api/communities/");
-  return result.data ? result.data.map(toCommunity) : [];
+  return result.error ? result : { data: result.data.map(toCommunity), error: null };
 }
 
 

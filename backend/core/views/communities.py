@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -46,12 +47,16 @@ class CommunityMembershipView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def put(self, request, pk):
-        community = get_object_or_404(Community, pk=pk)
+        # Serialize writes through the count, including absent memberships.
+        community = get_object_or_404(Community.objects.select_for_update(), pk=pk)
         CommunityMembership.objects.get_or_create(user=request.user, community=community)
         return Response({"isMember": True, "memberCount": community.memberships.count()})
 
+    @transaction.atomic
     def delete(self, request, pk):
-        community = get_object_or_404(Community, pk=pk)
+        # Serialize writes through the count, including absent memberships.
+        community = get_object_or_404(Community.objects.select_for_update(), pk=pk)
         CommunityMembership.objects.filter(user=request.user, community=community).delete()
         return Response({"isMember": False, "memberCount": community.memberships.count()})
