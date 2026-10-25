@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Community responsive browser regressions</title>
+</head>
+<body>
+  <main id="suite" style="font:14px system-ui;padding:12px">
+    <h1>Community responsive browser regressions</h1>
+    <p>Run with <code>npm run dev</code>, then open <code>/tests/community-responsive.html</code>.
+      Tests load the real application and CSS in exact-width iframes with controlled API responses.
+      No backend or real credentials are used. These checks do not emulate native touch.</p>
+    <button id="run">Run checks</button>
+    <pre id="results" role="status" style="white-space:pre-wrap"></pre>
+    <iframe id="app" title="Application under test" style="display:block;border:0;height:900px;width:320px"></iframe>
+  </main>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    if (params.has("frame")) {
+      const root = document.createElement("div");
+      root.id = "root";
+      document.body.replaceChildren(root);
+      location.hash = "/community/1";
+      const scenario = params.get("scenario");
+      let joined = scenario === "member" || scenario === "failure";
+      let count = 1234567;
+      let listError = scenario === "error";
+      let listReady = scenario !== "loading";
+      const listWaiters = [];
+      let releaseWrite;
+      let writes = 0;
+      const user = { id: 1, username: "responsive_user", email: "responsive@example.test",
+        displayName: "A".repeat(50), karma: 0, avatarColor: "123456", createdAt: "2026-01-01",
+        isAdmin: scenario === "admin" };
+      const community = () => ({ id: 1, name: "membershipverification12345678",
+        description: "https://example.test/" + "description".repeat(25),
+        memberCount: count, isMember: scenario !== "anonymous" && joined,
+        bannerColor: "123456", createdAt: "2026-01-01T00:00:00Z" });
+      const json = (data, status = 200) => new Response(JSON.stringify(data), {
+        status, headers: { "Content-Type": "application/json" },
+      });
+      window.pr8 = {
+        get writes() { return writes; },
+        releaseList() { listReady = true; listWaiters.splice(0).forEach(resolve => resolve()); },
+        releaseWrite() { releaseWrite?.(); },
+        recoverList() { listError = false; },
+      };
+      window.fetch = async (input, options = {}) => {
+        const path = new URL(String(input), location.origin).pathname;
+        if (path === "/api/auth/csrf/") return new Response(null, { status: 204 });
+        if (path === "/api/auth/me/") return scenario === "anonymous"
+          ? json({ detail: "Authentication required" }, 401) : json(user);
+        if (path === "/api/auth/logout/") return new Response(null, { status: 204 });
+        if (path === "/api/communities/") {
+          if (!listReady) await new Promise(resolve => { listWaiters.push(resolve); });
+          if (listError) return json({ detail: "Community load failed: " + "unbroken".repeat(20) }, 503);
+          return json([community()]);
+        }
+        if (path === "/api/communities/1/membership/") {
+          writes++;
+          if (scenario === "failure") throw new TypeError("Simulated offline request");
+          if (scenario === "expired") return json({ detail: "Session expired" }, 401);
+          if (scenario === "pending") await new Promise(resolve => { releaseWrite = resolve; });
+          const next = options.method === "PUT";
+          if (next !== joined) count += next ? 1 : -1;
+          joined = next;
+          return json({ isMember: joined, memberCount: count });
+        }
+        if (path === "/api/posts/") return json({
+          count: 0, next: null, previous: null, results: [], asOf: "2026-01-01T00:00:00Z",
+        });
+        throw new Error("Unexpected test request: " + path);
+      };
+      await import("/src/main.tsx");
+    } else {
+      const iframe = document.querySelector("#app");
+      const output = document.querySelector("#results");
+      const run = document.querySelector("#run");
+      const assert = (condition, message) => { if (!condition) throw new Error(message); };
+      const wait = async (check, message) => {
+        const deadline = performance.now() + 6000;
+        while (!check()) {
+          if (performance.now() > deadline) throw new Error(message);
+          await new Promise(requestAnimationFrame);
+        }
+      };
+      const button = (doc, name) => [...doc.querySelectorAll("button")].find(e => e.textContent.trim() === name);
+      const bounds = (win, el) => {
+        const r = el.getBoundingClientRect();
+        assert(r.width > 0 && r.height > 0, "Hidden control: " + el.textContent);
+        assert(r.left >= -1 && r.right <= win.document.documentElement.clientWidth + 1,
+          "Control outside viewport: " + el.textContent);
+        return r;
+      };
+      const checkLayout = (win, width) => {
+        const doc = win.document;
+        assert(win.innerWidth === width, "Viewport override not applied");
+        assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth + 1, "Page horizontal overflow");
+        for (const el of doc.querySelectorAll("h1,h3,p,[role=alert]")) {
+          assert(el.scrollWidth <= el.clientWidth + 1, "Text clipped: " + el.textContent.slice(0, 40));
+        }
+        for (const el of doc.querySelectorAll("header button, main button")) bounds(win, el);
+        const join = button(doc, "Join") || button(doc, "Joined");
+        const post = button(doc, "Post here");
+        if (join && post) {
+          const a = bounds(win, join), b = bounds(win, post);
+          assert(a.height >= 44 && b.height >= 44, "Membership targets smaller than 44px");
+          assert(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+            "Membership actions overlap");
+          const sidebar = doc.querySelector("aside");
+          assert(sidebar.scrollWidth <= sidebar.clientWidth + 1, "Sidebar horizontal overflow");
+          assert(win.getComputedStyle(sidebar).position === (width <= 900 ? "static" : "sticky"), "Wrong sidebar breakpoint");
+          const description = doc.getElementById(join.getAttribute("aria-describedby"));
+          assert(description?.textContent.includes(join.textContent === "Joined" ? "Leave" : "Join"),
+            "Membership action description missing");
+        }
+      };
+      const testCase = async (width, scenario) => {
+        iframe.style.width = width + "px";
+        iframe.src = "?frame=1&scenario=" + scenario + "&run=" + Date.now();
+        await new Promise(resolve => iframe.onload = resolve);
+        const win = iframe.contentWindow, doc = win.document;
+        await wait(() => win.pr8, "Fixture did not start");
+        if (scenario === "loading") {
+          await wait(() => [...doc.querySelectorAll("[role=status]")].some(e => e.textContent.includes("Loading community")),
+            "Community loading is not announced");
+          checkLayout(win, width);
+          win.pr8.releaseList();
+        }
+        if (scenario === "error") {
+          await wait(() => doc.querySelector("[role=alert]"), "Community error missing");
+          checkLayout(win, width);
+          win.pr8.recoverList();
+          button(doc, "Retry communities").click();
+        }
+        await wait(() => button(doc, "Join") || button(doc, "Joined"), "Community did not load");
+        await doc.fonts.ready;
+        // Wait for auth restoration before checking authenticated navbar/layout.
+        if (scenario !== "anonymous") await wait(() => button(doc, "Log out"), "Auth did not restore");
+        checkLayout(win, width);
+        const toggle = button(doc, "Join") || button(doc, "Joined");
+        if (scenario === "anonymous" || scenario === "expired") {
+          toggle.click();
+          await wait(() => win.location.hash.includes("/auth/login"), "Authentication navigation missing");
+          checkLayout(win, width);
+          assert(win.pr8.writes === (scenario === "anonymous" ? 0 : 1), "Unexpected anonymous write");
+          return;
+        }
+        toggle.focus();
+        toggle.click();
+        if (scenario === "pending") {
+          await wait(() => toggle.disabled, "Membership button not disabled");
+          assert(toggle.getAttribute("aria-busy") === "true", "Pending state not announced");
+          assert([...doc.querySelectorAll("[role=status]")].some(e => e.textContent.includes("Updating membership")),
+            "Pending feedback missing");
+          toggle.click();
+          assert(win.pr8.writes === 1, "Duplicate membership submission");
+          checkLayout(win, width);
+          win.pr8.releaseWrite();
+        }
+        if (scenario === "failure") {
+          await wait(() => doc.querySelector("[role=status]")?.textContent.includes("Can't reach") ||
+            [...doc.querySelectorAll("[role=status]")].some(e => e.textContent.includes("Can't reach")), "Failure feedback missing");
+          assert(button(doc, "Joined") && !toggle.disabled, "Failed leave changed confirmed membership");
+          checkLayout(win, width);
+          return;
+        }
+        const next = scenario === "member" ? "Join" : "Joined";
+        await wait(() => button(doc, next), "Membership response not applied");
+        await wait(() => doc.activeElement === button(doc, next), "Membership keyboard focus was lost");
+        checkLayout(win, width);
+        const countLabels = [...doc.querySelectorAll("div")].filter(e =>
+          e.childElementCount === 0 && e.textContent.trim().endsWith("members"));
+        assert(countLabels.length === 2 && countLabels[0].textContent === countLabels[1].textContent,
+          "Header/sidebar counts diverged");
+        const about = [...doc.querySelectorAll("section")].find(e => e.querySelector("h3")?.textContent.startsWith("About"));
+        const membersLabel = [...about.querySelectorAll("div")].find(e => e.textContent === "Members");
+        assert(membersLabel.previousElementSibling.textContent + " members" === countLabels[0].textContent.trim(),
+          "About count diverged");
+        if (scenario === "signed-in") {
+          button(doc, "Joined").click();
+          await wait(() => button(doc, "Join"), "Leave response not applied");
+          button(doc, "Post here").click();
+          await wait(() => win.location.hash.includes("/submit"), "Non-member cannot create post");
+        }
+      };
+      run.onclick = async () => {
+        run.disabled = true;
+        output.textContent = "Running actual browser layout and interaction checks…\n";
+        let passed = 0, failed = 0;
+        for (const width of [320, 375, 390, 768, 1280]) {
+          for (const scenario of ["signed-in", "member", "admin", "anonymous", "loading", "error", "pending", "failure", "expired"]) {
+            try {
+              await testCase(width, scenario);
+              passed++;
+              output.textContent += "PASS " + width + "px " + scenario + "\n";
+            } catch (error) {
+              failed++;
+              output.textContent += "FAIL " + width + "px " + scenario + ": " + error.message + "\n";
+            }
+          }
+        }
+        output.textContent += "RESULT: " + passed + " passed, " + failed + " failed";
+        run.disabled = false;
+      };
+    }
+  </script>
+</body>
+</html>

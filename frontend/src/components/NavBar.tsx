@@ -26,18 +26,17 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
       }}
     >
       <div
+        className="navbar-inner"
         style={{
           maxWidth: "1200px",
           margin: "0 auto",
-          padding: "0 16px",
-          height: "52px",
           display: "flex",
           alignItems: "center",
-          gap: "16px",
         }}
       >
         {/* Logo */}
         <button
+          aria-label="VeriChat"
           onClick={() => onNavigate({ name: "feed" })}
           style={{
             background: "none",
@@ -66,6 +65,7 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
             </svg>
           </div>
           <span
+            className="navbar-wordmark"
             style={{
               fontFamily: "DM Serif Display, serif",
               fontSize: "18px",
@@ -77,12 +77,14 @@ export default function NavBar({ currentPage, onNavigate }: Props) {
           </span>
         </button>
 
-        <SearchBox
-          initialQuery={currentPage.name === "search" ? currentPage.query : ""}
-          onNavigate={onNavigate}
-        />
+        <div className="navbar-search">
+          <SearchBox
+            initialQuery={currentPage.name === "search" ? currentPage.query : ""}
+            onNavigate={onNavigate}
+          />
+        </div>
 
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "8px" }}>
+        <div className="navbar-actions" style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "8px" }}>
           <button
             onClick={toggleTheme}
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -198,6 +200,7 @@ function UserMenu({
     <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
       <button
         onClick={onProfile}
+        aria-label={`View profile for ${user.displayName || user.username}`}
         style={{
           display: "flex",
           alignItems: "center",
@@ -213,7 +216,7 @@ function UserMenu({
         onMouseLeave={(e) => (e.currentTarget.style.background = "none")}
       >
         <Avatar user={user} size={30} />
-        <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, textAlign: "left" }}>
+        <div className="navbar-user-label" style={{ display: "flex", flexDirection: "column", lineHeight: 1.1, textAlign: "left" }}>
           <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--foreground)" }}>
             {user.displayName || `u/${user.username}`}
           </span>

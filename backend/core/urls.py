@@ -25,4 +25,5 @@ urlpatterns = [
     path("admin/reports/", views.AdminReportListView.as_view()),
     path("admin/reports/<int:pk>/", views.AdminReportDetailView.as_view()),
     path("communities/<int:pk>/", views.CommunityDetailView.as_view()),
+    path("communities/<int:pk>/membership/", views.CommunityMembershipView.as_view()),
 ]

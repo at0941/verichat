@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.db import models
-from django.db.models import Count
+from django.db.models import Count, Exists, OuterRef, Value
 
 from .user import hex_colour
 
@@ -13,6 +13,18 @@ class CommunityQuerySet(models.QuerySet):
         in sync with who had actually joined.
         """
         return self.annotate(member_count=Count("memberships")).order_by("name", "id")
+
+    def with_is_member(self, user):
+        """Annotate each community with `is_member`: whether `user` has joined it.
+
+        Always False when signed out. Exists keeps it one query alongside
+        with_member_count(), with no extra join to multiply the member count.
+        """
+        if user.is_authenticated:  # AnonymousUser is truthy, so `if user` isn't enough
+            is_member = Exists(CommunityMembership.objects.filter(community=OuterRef("pk"), user=user))
+        else:
+            is_member = Value(False)
+        return self.annotate(is_member=is_member)
 
 
 class Community(models.Model):
