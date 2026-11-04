@@ -196,7 +196,7 @@ export default function PostDetailPage({ postId, onNavigate, onAuthRequired }: P
         </button>
         <span style={{ color: "#3a3a3e" }}>/</span>
         <button onClick={() => onNavigate({ name: "community", communityId: post.communityId })} style={crumbBtn}>
-          r/{post.communityName}
+          v/{post.communityName}
         </button>
       </nav>
 

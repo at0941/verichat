@@ -167,7 +167,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
             onClick={() => onNavigate({ name: "community", communityId: post.communityId })}
             style={metaLinkStyle("#f59e0b")}
           >
-            r/{post.communityName}
+            v/{post.communityName}
           </button>
           <span style={{ color: "#3a3a3e" }}>·</span>
           <span>posted by </span>

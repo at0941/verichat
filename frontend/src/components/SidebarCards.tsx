@@ -83,7 +83,7 @@ export function CommunitiesCard({
               <CommunityIcon community={c} size={24} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: "12px", fontWeight: 600, color: active ? "#f59e0b" : "var(--foreground)" }}>
-                  r/{c.name}
+                  v/{c.name}
                 </div>
                 <div style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
                   {formatNum(c.memberCount)} members
@@ -114,7 +114,7 @@ export function CommunitySummaryCard({
             <CommunityIcon community={community} size={36} />
           </div>
           <div style={{ paddingBottom: "2px" }}>
-            <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--foreground)" }}>r/{community.name}</div>
+            <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--foreground)" }}>v/{community.name}</div>
             <div style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
               {formatNum(community.memberCount)} members
             </div>

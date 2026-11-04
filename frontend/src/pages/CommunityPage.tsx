@@ -97,7 +97,7 @@ function CommunityPageContent({ communityId, onNavigate, onAuthRequired }: Props
     // Updating `communities` refreshes the header, About card and sidebar together.
     const { isMember, memberCount } = result.data;
     setCommunities((prev) => prev && prev.map((c) => (c.id === community.id ? { ...c, isMember, memberCount } : c)));
-    toast.show(isMember ? `Joined r/${community.name}` : `Left r/${community.name}`, isMember ? "success" : "info");
+    toast.show(isMember ? `Joined v/${community.name}` : `Left v/${community.name}`, isMember ? "success" : "info");
   }
 
   if (communitiesError) {
@@ -169,7 +169,7 @@ function CommunityPageContent({ communityId, onNavigate, onAuthRequired }: Props
           onLoadMore={loadMore}
           onNavigate={onNavigate}
           onAuthRequired={onAuthRequired}
-          emptyMessage={`No posts in r/${community?.name ?? "this community"} yet. Start the conversation.`}
+          emptyMessage={`No posts in v/${community?.name ?? "this community"} yet. Start the conversation.`}
         />
       </SidebarLayout>
     </div>
@@ -225,7 +225,7 @@ function CommunityHeader({
         </div>
         <div style={{ flex: "1 1 160px", minWidth: 0 }}>
           <h1 style={{ fontFamily: "DM Serif Display, serif", fontSize: "22px", fontWeight: 400, margin: "8px 0 0" }}>
-            r/{community.name}
+            v/{community.name}
           </h1>
           <div style={{ fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
             {formatNum(community.memberCount)} members
@@ -284,7 +284,7 @@ function AboutCard({
   }
 
   return (
-    <SidebarCard title={`About r/${community.name}`}>
+    <SidebarCard title={`About v/${community.name}`}>
       <p style={{ fontSize: "12px", color: "var(--secondary-foreground)", lineHeight: 1.6, margin: "0 0 12px" }}>
         {community.description}
       </p>

@@ -179,7 +179,7 @@ export default function SubmitPage({ communityId: initialCommunityId, onNavigate
           >
             {communities.map((c) => (
               <option key={c.id} value={c.id}>
-                r/{c.name}
+                v/{c.name}
               </option>
             ))}
           </select>
