@@ -7,7 +7,10 @@
 --
 -- Run it as the owner, once per database, with the app's password:
 --   docker compose exec -T db psql -U verichat -d verichat -v app_password='<password>' < backend/db/create_app_user.sql
--- Safe to re-run: it resets the password and grants, and changes nothing else.
+-- Safe to re-run: it resets the password and role attributes, reapplies the
+-- PUBLIC restrictions below, and grants the required app privileges.
+-- Separately granted privileges and role memberships are preserved; rerunning
+-- this script does not remove them or restore a strict privilege baseline.
 
 \set ON_ERROR_STOP on
 

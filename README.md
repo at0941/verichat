@@ -28,12 +28,9 @@ python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set DJANGO_SECRET_KEY
-# migrate as the owner, then create the app user: see "Database users" below
-python manage.py createsuperuser
-python manage.py runserver
 ```
 
-Run the tests (as the owner, see below) with `python manage.py test`. Expired login tokens can be purged with `python manage.py cleartokens`.
+Next, complete the database setup below before creating a superuser or starting the server.
 
 #### Database users
 
@@ -52,6 +49,15 @@ docker compose exec -T db psql -U verichat -d verichat -v app_password='<passwor
 ```
 
 `backend/db/check_app_user.sql` lists the app user's permissions and has it try to change the schema, which should fail.
+
+After creating `verichat_app` and updating `backend/.env`, run these commands from `backend/`:
+
+```bash
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+Run the tests as the owner with `python manage.py test`. Expired login tokens can be purged with `python manage.py cleartokens`.
 
 ### Frontend setup
 
