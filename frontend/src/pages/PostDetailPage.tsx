@@ -404,6 +404,7 @@ function CommentNode({
   const [submitting, setSubmitting] = useState(false);
   const [reporting, setReporting] = useState(false);
   const [moderating, setModerating] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 
   const replies = thread.get(comment.id) ?? [];
@@ -546,10 +547,34 @@ function CommentNode({
               </>
             )}
 
-            {canRemove && !comment.removed && (
+            {canRemove && !comment.removed && confirmingRemove && (
+              <span style={{ display: "flex", alignItems: "center", gap: "2px", fontSize: "11px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
+                delete?
+                <button
+                  onClick={async () => {
+                    setConfirmingRemove(false);
+                    setModerating(true);
+                    await onRemove(comment.id);
+                    setModerating(false);
+                  }}
+                  style={commentActionBtn("#ef4444")}
+                >
+                  yes
+                </button>
+                <button onClick={() => setConfirmingRemove(false)} style={commentActionBtn("#6b6b78")}>
+                  cancel
+                </button>
+              </span>
+            )}
+
+            {canRemove && !comment.removed && !confirmingRemove && (
               <button
                 onClick={async () => {
-                  if (isAuthor && !user?.isAdmin && !window.confirm("Delete this comment? This can't be undone.")) return;
+                  // Authors confirm inline first, like posts (see PostCard)
+                  if (isAuthor && !user?.isAdmin) {
+                    setConfirmingRemove(true);
+                    return;
+                  }
                   setModerating(true);
                   await onRemove(comment.id);
                   setModerating(false);
