@@ -146,6 +146,29 @@ if not DEBUG:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# --- Logging ----------------------------------------------------------------
+
+# Django's defaults only print errors while DEBUG is on and otherwise email ADMINS (there are
+# none), so a production 500 would leave no record. Send everything to stdout for the host to
+# collect. Logged tracebacks hold the code and the exception message, not local variables or
+# request data. Root stays at WARNING: httpx logs every request URL, post text included, at INFO.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "plain": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {
+        "stdout": {"class": "logging.StreamHandler", "stream": "ext://sys.stdout", "formatter": "plain"},
+    },
+    "root": {"handlers": ["stdout"], "level": "WARNING"},
+    "loggers": {
+        "django": {"handlers": ["stdout"], "level": "INFO", "propagate": False},
+        # 5xx only: it logs every 4xx too, including the 401 each signed-out page load gets
+        "django.request": {"level": "ERROR"},
+    },
+}
+
 # --- Uploads ----------------------------------------------------------------
 
 MEDIA_URL = "/media/"

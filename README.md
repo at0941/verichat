@@ -42,3 +42,9 @@ cd frontend
 npm install
 npm run dev                     # http://localhost:5173
 ```
+
+### Production
+
+Set the variables in `backend/.env.production.example` on the host, keeping `DJANGO_DEBUG=False`, then run `python manage.py check --deploy`.
+
+With `DEBUG` off, visitors get the pages in `backend/core/templates/` and never a traceback. Errors are logged with their tracebacks to stdout, so collect it from wherever the app runs.
