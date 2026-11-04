@@ -24,6 +24,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
   const [shareLabel, setShareLabel] = useState("share");
   const [reporting, setReporting] = useState(false);
   const [moderating, setModerating] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   // Authors may delete their own posts (FR-08); admins may remove any (FR-14).
   const isAuthor = !!user && user.id === post.authorId;
@@ -42,7 +43,13 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
 
   async function handleRemove() {
     if (!canRemove) return;
-    if (isAuthor && !user?.isAdmin && !window.confirm("Delete this post? This can't be undone.")) return;
+    // Authors confirm inline first. Not window.confirm(): embedded browsers may suppress it,
+    // which silently cancelled every author's delete
+    if (isAuthor && !user?.isAdmin && !confirmingRemove) {
+      setConfirmingRemove(true);
+      return;
+    }
+    setConfirmingRemove(false);
     setModerating(true);
     const result = await removePost(post.id);
     if (!result.error) applyChange({ ...post, removed: true, removedAt: new Date().toISOString() });
@@ -167,7 +174,7 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
             onClick={() => onNavigate({ name: "community", communityId: post.communityId })}
             style={metaLinkStyle("#f59e0b")}
           >
-            r/{post.communityName}
+            v/{post.communityName}
           </button>
           <span style={{ color: "#3a3a3e" }}>·</span>
           <span>posted by </span>
@@ -269,7 +276,19 @@ export default function PostCard({ post, onNavigate, onAuthRequired, compact = t
             report
           </button>
 
-          {canRemove && (
+          {canRemove && confirmingRemove && (
+            <span style={{ display: "flex", alignItems: "center", gap: "2px", fontSize: "12px", color: "#6b6b78" }}>
+              Delete this post?
+              <button onClick={handleRemove} style={{ ...actionStyle, color: "#ef4444" }}>
+                yes, delete
+              </button>
+              <button onClick={() => setConfirmingRemove(false)} style={actionStyle}>
+                cancel
+              </button>
+            </span>
+          )}
+
+          {canRemove && !confirmingRemove && (
             <button
               onClick={handleRemove}
               disabled={moderating}

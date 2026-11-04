@@ -81,7 +81,7 @@ export default function SearchPage({ query, onNavigate, onAuthRequired }: Props)
                 <CommunityIcon community={c} size={32} />
                 <span style={{ minWidth: 0 }}>
                   <span style={{ display: "block", fontSize: "13px", fontWeight: 600, color: "var(--foreground)" }}>
-                    r/{c.name}
+                    v/{c.name}
                   </span>
                   <span style={{ fontSize: "10px", color: "#6b6b78", fontFamily: "JetBrains Mono, monospace" }}>
                     {formatNum(c.memberCount)} members

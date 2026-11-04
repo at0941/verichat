@@ -62,14 +62,14 @@ export default function SearchBox({ initialQuery = "", onNavigate }: Props) {
   const suggestions: Suggestion[] = results
     ? [
         ...results.communities.slice(0, MAX_SUGGESTIONS).map((c) => ({
-          label: `r/${c.name}`,
+          label: `v/${c.name}`,
           sub: "Community",
           page: { name: "community", communityId: c.id } as Page,
           community: c,
         })),
         ...results.posts.slice(0, MAX_SUGGESTIONS).map((p) => ({
           label: p.title,
-          sub: `r/${p.communityName}`,
+          sub: `v/${p.communityName}`,
           page: { name: "post", postId: p.id } as Page,
         })),
       ]
