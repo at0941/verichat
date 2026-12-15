@@ -24,6 +24,8 @@ Fact-checking runs outside the request cycle. Creating a post enqueues a `FactCh
 2. Evidence is gathered from two sources. Published fact-checks come from the Google Fact Check Tools API, and web results come from Tavily, or Wikipedia when no Tavily key is set.
 3. The LLM judges each claim against the evidence. Verdicts supported only by web results are capped at 70% confidence, because published fact-checks are treated as the stronger evidence.
 
+![A post with its fact-check verdict and explanation expanded](docs/media/fact-check.png)
+
 Failed jobs are retried with exponential back-off, starting at 60 seconds and capped at one hour, for up to five attempts. Jobs held by a worker for more than ten minutes are reclaimed. Identical text checked within the previous seven days reuses the earlier result. The pipeline itself has no Django dependency and takes the LLM provider as a parameter, so it is tested against a mock provider without network access.
 
 The application connects to PostgreSQL as a restricted role that can read and write rows but cannot alter the schema. Migrations run as the owning role.
