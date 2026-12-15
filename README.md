@@ -1,74 +1,65 @@
-# ELEC3609 Fri-13-16-01 Project
+# VeriChat
 
-| SID | Unikey | Name | Email |
-| :-: | :-: | - | - |
-| [redacted] | [redacted] | Multazim Mesbah | [redacted] | 
-| [redacted] | [redacted] | Benjamin Jones | [redacted] |
-| [redacted] | atra0980 | Alan Tran | [redacted] | 
-| [redacted] | [redacted] | Charlie Cassell | [redacted] | 
-| [redacted] | [redacted] | Artem Kotenev | [redacted] | 
+VeriChat is a community discussion platform with automated fact-checking. Users post to communities, comment and vote, as on Reddit. Each post is also checked asynchronously: factual claims are extracted, compared against published fact-checks and web sources, and a verdict with citations is attached to the post.
 
-## VeriChat
+Built for ELEC3609 Internet Software Platforms at the University of Sydney, 2026, by a team of five.
 
-A Reddit-style discussion platform with integrated AI fact-checking.
+## Features
 
-```
-backend/    Django 5.2 + Django REST Framework API (PostgreSQL)
-frontend/   React 19 + Vite + Tailwind SPA
-```
+- Communities with membership, posts with images, threaded comments and voting
+- Hot, new and top feed ordering, and search with live suggestions
+- User profiles with cropped profile pictures
+- Content reporting and an administrator moderation queue
+- Asynchronous fact-checking of posts, with verdicts, confidence and sources
 
-### Backend setup
+## Architecture
 
-Requires Python 3.12+ and Docker (for PostgreSQL).
+The backend is a Django REST Framework API on PostgreSQL. The frontend is a React single-page application built with Vite and styled with Tailwind CSS.
+
+Fact-checking runs outside the request cycle. Creating a post enqueues a `FactCheck` row. A separate worker (`manage.py process_factchecks`) claims pending jobs and runs a three-stage pipeline:
+
+1. An LLM extracts checkable claims, constrained to a JSON schema.
+2. Evidence is gathered from two sources. Published fact-checks come from the Google Fact Check Tools API, and web results come from Tavily, or Wikipedia when no Tavily key is set.
+3. The LLM judges each claim against the evidence. Verdicts supported only by web results are capped at 70% confidence, because published fact-checks are treated as the stronger evidence.
+
+Failed jobs are retried with exponential back-off, starting at 60 seconds and capped at one hour, for up to five attempts. Jobs held by a worker for more than ten minutes are reclaimed. Identical text checked within the previous seven days reuses the earlier result. The pipeline itself has no Django dependency and takes the LLM provider as a parameter, so it is tested against a mock provider without network access.
+
+The application connects to PostgreSQL as a restricted role that can read and write rows but cannot alter the schema. Migrations run as the owning role.
+
+**Stack:** Python 3.12, Django 5.2, Django REST Framework, PostgreSQL 17, React 19, TypeScript, Vite, Tailwind CSS 4, Gemini API. Tests use the Django test runner and Vitest with Testing Library.
+
+## Getting started
+
+Requirements: Python 3.12, Node.js and Docker.
 
 ```bash
 docker compose up -d db
 cd backend
-python -m venv .venv
-.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # then set DJANGO_SECRET_KEY
+cp .env.example .env    # set DJANGO_SECRET_KEY
 ```
 
-Next, complete the database setup below before creating a superuser or starting the server.
-
-#### Database users
-
-The app and the fact-check worker connect as `verichat_app`, which can only read and write rows: no `CREATE`, `ALTER`, `DROP` or `TRUNCATE`. The table owner, `verichat`, runs migrations and tests, so give its URL for those commands only:
+`FACT_CHECK_PROVIDER=mock` runs the full pipeline without API keys. Before starting the server, create the restricted database role and run the migrations as described in `docs/SETUP.md`. Then:
 
 ```bash
-DATABASE_URL=postgres://verichat:verichat@127.0.0.1:5432/verichat python manage.py migrate
-# PowerShell: $env:DATABASE_URL="postgres://verichat:verichat@127.0.0.1:5432/verichat"; python manage.py migrate; Remove-Item Env:DATABASE_URL
-```
-
-Create `verichat_app` once, from the repo root, with a password of your choice, then put the same password in `DATABASE_URL` in `backend/.env`:
-
-```bash
-docker compose exec -T db psql -U verichat -d verichat -v app_password='<password>' < backend/db/create_app_user.sql
-# PowerShell: Get-Content backend/db/create_app_user.sql | docker compose exec -T db psql -U verichat -d verichat -v app_password='<password>'
-```
-
-`backend/db/check_app_user.sql` lists the app user's permissions and has it try to change the schema, which should fail.
-
-After creating `verichat_app` and updating `backend/.env`, run these commands from `backend/`:
-
-```bash
-python manage.py createsuperuser
 python manage.py runserver
-```
+python manage.py process_factchecks    # in a second terminal
 
-Run the tests as the owner with `python manage.py test`. Expired login tokens can be purged with `python manage.py cleartokens`.
-
-### Frontend setup
-
-```bash
-cd frontend
+cd ../frontend
 npm install
-npm run dev                     # http://localhost:5173
+npm run dev                            # http://localhost:5173
 ```
 
-### Production
+Run the tests with `python manage.py test` in `backend/` and `npm test` in `frontend/`.
 
-Set the variables in `backend/.env.production.example` on the host, keeping `DJANGO_DEBUG=False`, then run `python manage.py check --deploy`.
+## My contributions
 
-With `DEBUG` off, visitors get the pages in `backend/core/templates/` and never a traceback. Errors are logged with their tracebacks to stdout, so collect it from wherever the app runs.
+- Implemented the user profile backend. This covered the model fields and migration, public and private serializers, and the update and profile-picture endpoints. Uploaded images are validated, resized and re-encoded server-side.
+- Fixed race conditions in community membership. Join and leave now lock the community row, rely on a database uniqueness constraint and handle `IntegrityError`, with tests that simulate concurrent requests.
+- Hardened the moderation workflow. Check constraints enforce valid report reasons and consistent resolution states, and row locking prevents two moderators from resolving the same report concurrently.
+- Reviewed and merged PRs #2 to #12. This included resolving merge conflicts and conflicting migrations, and fixing regressions found in review in feed pagination, voting, avatar cropping and authentication start-up.
+
+## Team
+
+Multazim Mesbah, Benjamin Jones, Alan Tran, Charlie Cassell and Artem Kotenev.
