@@ -4,6 +4,8 @@ VeriChat is a community discussion platform with automated fact-checking. Users 
 
 Built for ELEC3609 Internet Software Platforms at the University of Sydney, 2026, by a team of five.
 
+![VeriChat feed with fact-check verdicts on each post](docs/media/feed.png)
+
 ## Features
 
 - Communities with membership, posts with images, threaded comments and voting
